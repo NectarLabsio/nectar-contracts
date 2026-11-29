@@ -1,27 +1,385 @@
 #![no_std]
-//! NectarPool — Nectar Protocol v2. See docs/SPEC.md.
-use soroban_sdk::{contract, contractimpl, Env};
+//! NectarPool: Nectar Protocol v2 core vault (spec §4).
+//!
+//! This module implements the tranche ledgers and deposits/withdrawals (§4.1, §4.5).
+//! Income, losses, commitment lines, execution and the circuit breaker come in later
+//! issues and plug into the same ledgers.
+//!
+//! Interface notes:
+//! - Senior uses SEP-56 names (`deposit`, `mint`, `withdraw`, `redeem`, `total_assets`,
+//!   `convert_to_*`, `preview_*`, `max_withdraw`). Junior uses `junior_*`.
+//! - Shares are non-transferable, so the receiver is always the caller. This also stops
+//!   third parties from resetting someone else's cooldown with dust deposits.
+//! - Assets are tracked in internal ledgers, never read from the token balance, so
+//!   direct USDC donations can't move the share price.
+
+mod errors;
+mod events;
+mod math;
+mod storage;
+
+#[cfg(test)]
+mod test;
+
+pub use errors::Error;
+pub use storage::{Config, Position, Tranche, TrancheState};
+
+use soroban_sdk::{contract, contractimpl, token, Address, Env};
+
+use math::{bps_ceil, to_assets, to_shares, Rounding};
+use storage::DAY_SECS;
 
 #[contract]
 pub struct NectarPool;
 
-#[contractimpl]
-impl NectarPool {
-    /// Interface version, bumped on every audited release.
-    pub fn version(_env: Env) -> u32 {
-        2
+/// What the caller specified: an exact asset amount or an exact share amount.
+#[derive(Copy, Clone)]
+enum Amount {
+    Assets(i128),
+    Shares(i128),
+}
+
+fn token_client(env: &Env) -> token::TokenClient<'_> {
+    token::TokenClient::new(env, &storage::config(env).usdc)
+}
+
+fn cash(env: &Env) -> i128 {
+    token_client(env).balance(&env.current_contract_address())
+}
+
+fn enter(env: &Env, t: Tranche, from: &Address, amt: Amount) -> Result<(i128, i128), Error> {
+    if storage::paused(env) {
+        return Err(Error::Paused);
+    }
+    let cfg = storage::config(env);
+    let mut ts = storage::tranche(env, t);
+    let (assets, shares) = match amt {
+        Amount::Assets(a) => {
+            if a <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+            (a, to_shares(a, ts.assets, ts.shares, Rounding::Floor)?)
+        }
+        Amount::Shares(s) => {
+            if s <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+            (to_assets(s, ts.assets, ts.shares, Rounding::Ceil)?, s)
+        }
+    };
+    if shares <= 0 || assets <= 0 {
+        return Err(Error::ZeroShares);
+    }
+
+    let new_assets = ts.assets.checked_add(assets).ok_or(Error::MathOverflow)?;
+    let now = env.ledger().timestamp();
+    let mut pos = storage::position(env, t, from);
+
+    match t {
+        Tranche::Senior => {
+            if new_assets > cfg.senior_cap {
+                return Err(Error::TrancheCapExceeded);
+            }
+            // Senior is only sold while junior first-loss capital stands in front of it.
+            let junior = storage::tranche(env, Tranche::Junior);
+            if junior.assets < bps_ceil(new_assets, cfg.min_junior_ratio_bps)? {
+                return Err(Error::InsufficientJuniorCover);
+            }
+            if now >= pos.window_start.saturating_add(DAY_SECS) {
+                pos.window_start = now;
+                pos.window_amount = 0;
+            }
+            let used = pos
+                .window_amount
+                .checked_add(assets)
+                .ok_or(Error::MathOverflow)?;
+            if used > cfg.senior_daily_limit {
+                return Err(Error::DailyLimitExceeded);
+            }
+            pos.window_amount = used;
+        }
+        Tranche::Junior => {
+            if new_assets > cfg.junior_cap {
+                return Err(Error::TrancheCapExceeded);
+            }
+        }
+    }
+
+    // Pull funds first; the SAC transfer can't re-enter this contract.
+    token_client(env).transfer(from, env.current_contract_address(), &assets);
+
+    ts.assets = new_assets;
+    ts.shares = ts.shares.checked_add(shares).ok_or(Error::MathOverflow)?;
+    pos.shares = pos.shares.checked_add(shares).ok_or(Error::MathOverflow)?;
+    pos.last_deposit = now;
+    storage::set_tranche(env, t, &ts);
+    storage::set_position(env, t, from, &pos);
+
+    events::Deposit {
+        tranche: t as u32,
+        owner: from.clone(),
+        assets,
+        shares,
+    }
+    .publish(env);
+    Ok((assets, shares))
+}
+
+fn exit(env: &Env, t: Tranche, owner: &Address, amt: Amount) -> Result<(i128, i128), Error> {
+    let cfg = storage::config(env);
+    let mut ts = storage::tranche(env, t);
+    let (assets, shares) = match amt {
+        Amount::Assets(a) => {
+            if a <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+            (a, to_shares(a, ts.assets, ts.shares, Rounding::Ceil)?)
+        }
+        Amount::Shares(s) => {
+            if s <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+            (to_assets(s, ts.assets, ts.shares, Rounding::Floor)?, s)
+        }
+    };
+    if shares <= 0 || assets <= 0 {
+        return Err(Error::ZeroShares);
+    }
+
+    let mut pos = storage::position(env, t, owner);
+    if shares > pos.shares {
+        return Err(Error::InsufficientShares);
+    }
+    let now = env.ledger().timestamp();
+    if now < pos.last_deposit.saturating_add(cfg.cooldown_secs) {
+        return Err(Error::CooldownActive);
+    }
+    // Withdrawals are deliberately NOT gated on `paused` (spec §2.6, §4.5).
+    if assets > cash(env) {
+        return Err(Error::Illiquid);
+    }
+
+    ts.assets = ts.assets.checked_sub(assets).ok_or(Error::MathOverflow)?;
+    ts.shares = ts.shares.checked_sub(shares).ok_or(Error::MathOverflow)?;
+    if ts.assets < 0 || ts.shares < 0 {
+        return Err(Error::MathOverflow);
+    }
+
+    if t == Tranche::Junior {
+        let senior = storage::tranche(env, Tranche::Senior);
+        let need_cov = bps_ceil(storage::committed_total(env), cfg.min_coverage_bps)?;
+        let need_ratio = bps_ceil(senior.assets, cfg.min_junior_ratio_bps)?;
+        if ts.assets < need_cov || ts.assets < need_ratio {
+            return Err(Error::JuniorCoverageBreached);
+        }
+    }
+
+    pos.shares -= shares;
+    storage::set_tranche(env, t, &ts);
+    storage::set_position(env, t, owner, &pos);
+
+    token_client(env).transfer(&env.current_contract_address(), owner, &assets);
+
+    events::Withdraw {
+        tranche: t as u32,
+        owner: owner.clone(),
+        assets,
+        shares,
+    }
+    .publish(env);
+    Ok((assets, shares))
+}
+
+fn convert(env: &Env, t: Tranche, v: i128, to_sh: bool, r: Rounding) -> Result<i128, Error> {
+    if v < 0 {
+        return Err(Error::InvalidAmount);
+    }
+    let ts = storage::tranche(env, t);
+    if to_sh {
+        to_shares(v, ts.assets, ts.shares, r)
+    } else {
+        to_assets(v, ts.assets, ts.shares, r)
     }
 }
 
-#[cfg(test)]
-mod test {
-    use super::*;
+fn max_withdraw_of(env: &Env, t: Tranche, owner: &Address) -> Result<i128, Error> {
+    let cfg = storage::config(env);
+    let pos = storage::position(env, t, owner);
+    if env.ledger().timestamp() < pos.last_deposit.saturating_add(cfg.cooldown_secs) {
+        return Ok(0);
+    }
+    let owned = convert(env, t, pos.shares, false, Rounding::Floor)?;
+    let mut max = owned.min(cash(env));
+    if t == Tranche::Junior {
+        let ts = storage::tranche(env, Tranche::Junior);
+        let senior = storage::tranche(env, Tranche::Senior);
+        let need = bps_ceil(storage::committed_total(env), cfg.min_coverage_bps)?
+            .max(bps_ceil(senior.assets, cfg.min_junior_ratio_bps)?);
+        max = max.min((ts.assets - need).max(0));
+    }
+    Ok(max)
+}
 
-    #[test]
-    fn reports_version() {
-        let env = Env::default();
-        let id = env.register(NectarPool, ());
-        let client = NectarPoolClient::new(&env, &id);
-        assert_eq!(client.version(), 2);
+#[contractimpl]
+impl NectarPool {
+    pub fn __constructor(env: Env, config: Config) -> Result<(), Error> {
+        config.validate()?;
+        storage::set_config(&env, &config);
+        storage::set_tranche(&env, Tranche::Senior, &TrancheState::default());
+        storage::set_tranche(&env, Tranche::Junior, &TrancheState::default());
+        storage::set_paused(&env, false);
+        storage::bump_instance(&env);
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- senior (SEP-56 names)
+
+    /// Deposit exactly `assets` USDC into Senior. Returns shares minted (rounded down).
+    pub fn deposit(env: Env, from: Address, assets: i128) -> Result<i128, Error> {
+        from.require_auth();
+        storage::bump_instance(&env);
+        enter(&env, Tranche::Senior, &from, Amount::Assets(assets)).map(|r| r.1)
+    }
+
+    /// Mint exactly `shares` Senior shares. Returns assets pulled (rounded up).
+    pub fn mint(env: Env, from: Address, shares: i128) -> Result<i128, Error> {
+        from.require_auth();
+        storage::bump_instance(&env);
+        enter(&env, Tranche::Senior, &from, Amount::Shares(shares)).map(|r| r.0)
+    }
+
+    /// Withdraw exactly `assets` USDC from Senior. Returns shares burned (rounded up).
+    pub fn withdraw(env: Env, owner: Address, assets: i128) -> Result<i128, Error> {
+        owner.require_auth();
+        storage::bump_instance(&env);
+        exit(&env, Tranche::Senior, &owner, Amount::Assets(assets)).map(|r| r.1)
+    }
+
+    /// Redeem exactly `shares` Senior shares. Returns assets paid (rounded down).
+    pub fn redeem(env: Env, owner: Address, shares: i128) -> Result<i128, Error> {
+        owner.require_auth();
+        storage::bump_instance(&env);
+        exit(&env, Tranche::Senior, &owner, Amount::Shares(shares)).map(|r| r.0)
+    }
+
+    pub fn total_assets(env: Env) -> i128 {
+        storage::tranche(&env, Tranche::Senior).assets
+    }
+
+    pub fn total_supply(env: Env) -> i128 {
+        storage::tranche(&env, Tranche::Senior).shares
+    }
+
+    pub fn balance(env: Env, owner: Address) -> i128 {
+        storage::position(&env, Tranche::Senior, &owner).shares
+    }
+
+    pub fn convert_to_shares(env: Env, assets: i128) -> Result<i128, Error> {
+        convert(&env, Tranche::Senior, assets, true, Rounding::Floor)
+    }
+
+    pub fn convert_to_assets(env: Env, shares: i128) -> Result<i128, Error> {
+        convert(&env, Tranche::Senior, shares, false, Rounding::Floor)
+    }
+
+    pub fn preview_deposit(env: Env, assets: i128) -> Result<i128, Error> {
+        convert(&env, Tranche::Senior, assets, true, Rounding::Floor)
+    }
+
+    pub fn preview_mint(env: Env, shares: i128) -> Result<i128, Error> {
+        convert(&env, Tranche::Senior, shares, false, Rounding::Ceil)
+    }
+
+    pub fn preview_withdraw(env: Env, assets: i128) -> Result<i128, Error> {
+        convert(&env, Tranche::Senior, assets, true, Rounding::Ceil)
+    }
+
+    pub fn preview_redeem(env: Env, shares: i128) -> Result<i128, Error> {
+        convert(&env, Tranche::Senior, shares, false, Rounding::Floor)
+    }
+
+    /// Assets `owner` can withdraw right now: 0 inside the cooldown, otherwise capped by liquid cash.
+    pub fn max_withdraw(env: Env, owner: Address) -> Result<i128, Error> {
+        max_withdraw_of(&env, Tranche::Senior, &owner)
+    }
+
+    // ---------------------------------------------------------------- junior
+
+    pub fn junior_deposit(env: Env, from: Address, assets: i128) -> Result<i128, Error> {
+        from.require_auth();
+        storage::bump_instance(&env);
+        enter(&env, Tranche::Junior, &from, Amount::Assets(assets)).map(|r| r.1)
+    }
+
+    pub fn junior_mint(env: Env, from: Address, shares: i128) -> Result<i128, Error> {
+        from.require_auth();
+        storage::bump_instance(&env);
+        enter(&env, Tranche::Junior, &from, Amount::Shares(shares)).map(|r| r.0)
+    }
+
+    pub fn junior_withdraw(env: Env, owner: Address, assets: i128) -> Result<i128, Error> {
+        owner.require_auth();
+        storage::bump_instance(&env);
+        exit(&env, Tranche::Junior, &owner, Amount::Assets(assets)).map(|r| r.1)
+    }
+
+    pub fn junior_redeem(env: Env, owner: Address, shares: i128) -> Result<i128, Error> {
+        owner.require_auth();
+        storage::bump_instance(&env);
+        exit(&env, Tranche::Junior, &owner, Amount::Shares(shares)).map(|r| r.0)
+    }
+
+    pub fn junior_total_assets(env: Env) -> i128 {
+        storage::tranche(&env, Tranche::Junior).assets
+    }
+
+    pub fn junior_total_supply(env: Env) -> i128 {
+        storage::tranche(&env, Tranche::Junior).shares
+    }
+
+    pub fn junior_balance(env: Env, owner: Address) -> i128 {
+        storage::position(&env, Tranche::Junior, &owner).shares
+    }
+
+    pub fn junior_convert_to_shares(env: Env, assets: i128) -> Result<i128, Error> {
+        convert(&env, Tranche::Junior, assets, true, Rounding::Floor)
+    }
+
+    pub fn junior_convert_to_assets(env: Env, shares: i128) -> Result<i128, Error> {
+        convert(&env, Tranche::Junior, shares, false, Rounding::Floor)
+    }
+
+    pub fn junior_max_withdraw(env: Env, owner: Address) -> Result<i128, Error> {
+        max_withdraw_of(&env, Tranche::Junior, &owner)
+    }
+
+    // ---------------------------------------------------------------- views / guardian
+
+    pub fn position(env: Env, tranche: Tranche, owner: Address) -> Position {
+        storage::position(&env, tranche, &owner)
+    }
+
+    pub fn config(env: Env) -> Config {
+        storage::config(&env)
+    }
+
+    pub fn paused(env: Env) -> bool {
+        storage::paused(&env)
+    }
+
+    pub fn committed_total(env: Env) -> i128 {
+        storage::committed_total(&env)
+    }
+
+    /// Guardian-only. Blocks deposits (and later executions/new lines). Never blocks withdrawals.
+    pub fn set_paused(env: Env, paused: bool) {
+        storage::config(&env).guardian.require_auth();
+        storage::bump_instance(&env);
+        storage::set_paused(&env, paused);
+        events::PausedSet { paused }.publish(&env);
+    }
+
+    pub fn version(_env: Env) -> u32 {
+        2
     }
 }

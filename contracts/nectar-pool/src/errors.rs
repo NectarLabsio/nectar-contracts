@@ -1,0 +1,32 @@
+use soroban_sdk::contracterror;
+
+/// Error codes are part of the public interface: never renumber.
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    /// A configuration value is out of its allowed range.
+    InvalidConfig = 1,
+    /// Amount must be strictly positive.
+    InvalidAmount = 2,
+    /// The operation would mint or burn zero shares, or pay out zero assets.
+    ZeroShares = 3,
+    /// Arithmetic overflow.
+    MathOverflow = 4,
+    /// Deposits are paused by the guardian. Withdrawals are never paused.
+    Paused = 5,
+    /// The deposit would exceed the tranche cap.
+    TrancheCapExceeded = 6,
+    /// The deposit would exceed the per-address rolling 24h limit.
+    DailyLimitExceeded = 7,
+    /// A senior deposit would leave the junior tranche below `min_junior_ratio_bps` of senior.
+    InsufficientJuniorCover = 8,
+    /// The withdrawal is inside the post-deposit cooldown.
+    CooldownActive = 9,
+    /// The owner holds fewer shares than requested.
+    InsufficientShares = 10,
+    /// The pool does not hold enough liquid USDC to pay the withdrawal.
+    Illiquid = 11,
+    /// A junior withdrawal would breach `min_coverage_bps` or `min_junior_ratio_bps`.
+    JuniorCoverageBreached = 12,
+}
