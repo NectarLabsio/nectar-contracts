@@ -86,3 +86,30 @@ pub struct AdapterPulled {
 pub struct AdapterSet {
     pub adapter: Option<Address>,
 }
+
+/// `reason`: 0 stale/invalid price, 1 feed deviation.
+#[contractevent(topics = ["breaker_tripped"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BreakerTripped {
+    #[topic]
+    pub collateral: Address,
+    pub reason: u32,
+    pub by: Option<Address>,
+}
+
+#[contractevent(topics = ["breaker_cleared"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BreakerCleared {
+    #[topic]
+    pub collateral: Address,
+    pub by: Address,
+}
+
+#[contractevent(topics = ["collateral_set"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CollateralSet {
+    #[topic]
+    pub collateral: Address,
+    pub max_deviation_bps: u32,
+    pub max_staleness_secs: u64,
+}

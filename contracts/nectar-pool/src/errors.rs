@@ -33,4 +33,16 @@ pub enum Error {
     NoSeniorDepositors = 13,
     /// No protocol fees are accrued.
     NothingToClaim = 14,
+    /// Oracles or the collateral's breaker config are not set.
+    NotConfigured = 15,
+    /// The breaker condition does not hold (trip), or still holds (clear).
+    ConditionNotMet = 16,
+    /// Deviation trip requested for a collateral without a DEX feed.
+    NoDexFeed = 17,
+    /// The collateral's breaker is tripped.
+    CollateralPaused = 18,
+    /// No fresh, consistent oracle price.
+    OracleUnavailable = 19,
+    /// Caller is neither guardian nor admin.
+    Unauthorized = 20,
 }

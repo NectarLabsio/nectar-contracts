@@ -18,6 +18,7 @@ mod errors;
 mod events;
 mod income;
 mod math;
+mod oracle;
 mod storage;
 
 #[cfg(test)]
@@ -26,6 +27,9 @@ mod test;
 pub use adapter::{YieldAdapter, YieldAdapterClient};
 pub use errors::Error;
 pub use income::{IncomeKind, LossSplit, Split};
+pub use oracle::{
+    CollateralConfig, DexFeed, OracleAsset, Oracles, PriceData, Reflector, ReflectorClient,
+};
 pub use storage::{Config, Position, Tranche, TrancheState};
 
 use soroban_sdk::{contract, contractimpl, token, Address, Env};
@@ -400,6 +404,118 @@ impl NectarPool {
         storage::bump_instance(&env);
         storage::set_adapter(&env, &adapter);
         events::AdapterSet { adapter }.publish(&env);
+    }
+
+    // ---------------------------------------------------------------- circuit breaker (§4.8)
+
+    /// Admin (moves behind the Timelock in #7).
+    pub fn set_oracles(env: Env, oracles: Oracles) {
+        storage::config(&env).admin.require_auth();
+        storage::bump_instance(&env);
+        env.storage()
+            .instance()
+            .set(&storage::Key::Oracles, &oracles);
+    }
+
+    /// Admin (moves behind the Timelock in #7).
+    pub fn set_collateral(
+        env: Env,
+        collateral: Address,
+        cfg: CollateralConfig,
+    ) -> Result<(), Error> {
+        storage::config(&env).admin.require_auth();
+        storage::bump_instance(&env);
+        cfg.validate()?;
+        let k = storage::Key::Collateral(collateral.clone());
+        env.storage().persistent().set(&k, &cfg);
+        env.storage().persistent().extend_ttl(
+            &k,
+            storage::POSITION_THRESHOLD,
+            storage::POSITION_BUMP,
+        );
+        events::CollateralSet {
+            collateral,
+            max_deviation_bps: cfg.max_deviation_bps,
+            max_staleness_secs: cfg.max_staleness_secs,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Anyone: trip the breaker if the external price is stale, missing or invalid,
+    /// or if the DEX feed needed to confirm it is unavailable.
+    pub fn trip_stale(env: Env, collateral: Address) -> Result<(), Error> {
+        storage::bump_instance(&env);
+        match oracle::condition(&env, &collateral)?.0 {
+            oracle::Condition::Stale => {
+                oracle::set_paused(&env, &collateral, true);
+                events::BreakerTripped {
+                    collateral,
+                    reason: 0,
+                    by: None,
+                }
+                .publish(&env);
+                Ok(())
+            }
+            _ => Err(Error::ConditionNotMet),
+        }
+    }
+
+    /// Anyone: trip the breaker if the external and Stellar DEX feeds disagree by more than
+    /// `max_deviation_bps`. Objective and on-chain; targets a manipulated DEX price.
+    pub fn trip_deviation(env: Env, collateral: Address) -> Result<(), Error> {
+        storage::bump_instance(&env);
+        if oracle::collateral(&env, &collateral)?.dex_feed == oracle::DexFeed::Disabled {
+            return Err(Error::NoDexFeed);
+        }
+        match oracle::condition(&env, &collateral)?.0 {
+            oracle::Condition::Deviated => {
+                oracle::set_paused(&env, &collateral, true);
+                events::BreakerTripped {
+                    collateral,
+                    reason: 1,
+                    by: None,
+                }
+                .publish(&env);
+                Ok(())
+            }
+            _ => Err(Error::ConditionNotMet),
+        }
+    }
+
+    /// Guardian or admin, and only once the price is fresh and the feeds agree again.
+    pub fn clear_breaker(env: Env, caller: Address, collateral: Address) -> Result<(), Error> {
+        let cfg = storage::config(&env);
+        if caller != cfg.guardian && caller != cfg.admin {
+            return Err(Error::Unauthorized);
+        }
+        caller.require_auth();
+        storage::bump_instance(&env);
+        if oracle::condition(&env, &collateral)?.0 != oracle::Condition::Healthy {
+            return Err(Error::ConditionNotMet);
+        }
+        oracle::set_paused(&env, &collateral, false);
+        events::BreakerCleared {
+            collateral,
+            by: caller,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn collateral_paused(env: Env, collateral: Address) -> bool {
+        oracle::is_paused(&env, &collateral)
+    }
+
+    pub fn collateral_config(env: Env, collateral: Address) -> Result<CollateralConfig, Error> {
+        oracle::collateral(&env, &collateral)
+    }
+
+    /// External-feed price usable for settlement: (price, decimals, timestamp).
+    /// Errors if the breaker is tripped, or the price is stale or deviated.
+    pub fn oracle_price(env: Env, collateral: Address) -> Result<(i128, u32, u64), Error> {
+        let q = oracle::checked_price(&env, &collateral)?;
+        Ok((q.price, q.decimals, q.timestamp))
     }
 
     // ---------------------------------------------------------------- income

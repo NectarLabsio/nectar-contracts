@@ -118,6 +118,12 @@ pub enum Key {
     FeesAccrued,
     /// Yield adapter (untrusted module). None = no adapter.
     Adapter,
+    /// Reflector feeds (external CEX/DEX and Stellar DEX).
+    Oracles,
+    /// Per-collateral breaker config (persistent).
+    Collateral(Address),
+    /// Per-collateral breaker flag (persistent; absent = not paused).
+    CollateralPaused(Address),
     Position(Tranche, Address),
 }
 

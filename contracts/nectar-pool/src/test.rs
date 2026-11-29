@@ -797,3 +797,279 @@ fn set_adapter_is_admin_only_and_removable() {
     t.pool.set_adapter(&None);
     assert_eq!(t.pool.adapter(), None);
 }
+
+// ------------------------------------------------------------------ circuit breaker
+
+mod mock_reflector {
+    use crate::{OracleAsset, PriceData};
+    use soroban_sdk::{contract, contractimpl, symbol_short, Env};
+
+    #[contract]
+    pub struct MockReflector;
+
+    #[contractimpl]
+    impl MockReflector {
+        pub fn __constructor(env: Env, decimals: u32) {
+            env.storage()
+                .instance()
+                .set(&symbol_short!("dec"), &decimals);
+        }
+        pub fn set(env: Env, asset: OracleAsset, price: i128, timestamp: u64) {
+            env.storage()
+                .persistent()
+                .set(&asset, &PriceData { price, timestamp });
+        }
+        pub fn lastprice(env: Env, asset: OracleAsset) -> Option<PriceData> {
+            env.storage().persistent().get(&asset)
+        }
+        pub fn decimals(env: Env) -> u32 {
+            env.storage().instance().get(&symbol_short!("dec")).unwrap()
+        }
+    }
+}
+
+use soroban_sdk::Symbol;
+
+struct B<'a> {
+    t: T<'a>,
+    ext: mock_reflector::MockReflectorClient<'a>,
+    dex: mock_reflector::MockReflectorClient<'a>,
+    xlm: Address,
+    ext_asset: OracleAsset,
+    dex_asset: OracleAsset,
+}
+
+fn breaker_setup<'a>(dex_decimals: u32) -> B<'a> {
+    let t = setup();
+    let ext_id = t.env.register(mock_reflector::MockReflector, (14u32,));
+    let dex_id = t
+        .env
+        .register(mock_reflector::MockReflector, (dex_decimals,));
+    t.pool.set_oracles(&Oracles {
+        external: ext_id.clone(),
+        dex: dex_id.clone(),
+    });
+    let xlm = Address::generate(&t.env);
+    let ext_asset = OracleAsset::Other(Symbol::new(&t.env, "XLM"));
+    let dex_asset = OracleAsset::Stellar(xlm.clone());
+    t.pool.set_collateral(
+        &xlm,
+        &CollateralConfig {
+            external_asset: ext_asset.clone(),
+            dex_feed: DexFeed::Asset(dex_asset.clone()),
+            max_deviation_bps: 500,
+            max_staleness_secs: 600,
+        },
+    );
+    let b = B {
+        ext: mock_reflector::MockReflectorClient::new(&t.env, &ext_id),
+        dex: mock_reflector::MockReflectorClient::new(&t.env, &dex_id),
+        t,
+        xlm,
+        ext_asset,
+        dex_asset,
+    };
+    b.prices(
+        12_361_714_174_630,
+        12_353_366_408_161 * 10i128.pow(dex_decimals) / 10i128.pow(14),
+    );
+    b
+}
+
+impl B<'_> {
+    fn now(&self) -> u64 {
+        self.t.env.ledger().timestamp()
+    }
+    /// Set both feeds at the current time. `dex` is in the DEX feed's own decimals.
+    fn prices(&self, ext: i128, dex: i128) {
+        self.ext.set(&self.ext_asset, &ext, &self.now());
+        self.dex.set(&self.dex_asset, &dex, &self.now());
+    }
+}
+
+#[test]
+fn healthy_feeds_cannot_be_tripped_and_price_is_usable() {
+    let b = breaker_setup(14);
+    assert_eq!(
+        b.t.pool.try_trip_stale(&b.xlm),
+        Err(Ok(Error::ConditionNotMet))
+    );
+    assert_eq!(
+        b.t.pool.try_trip_deviation(&b.xlm),
+        Err(Ok(Error::ConditionNotMet))
+    );
+    let (p, d, _) = b.t.pool.oracle_price(&b.xlm);
+    assert_eq!((p, d), (12_361_714_174_630, 14));
+}
+
+#[test]
+fn stale_price_trips_by_anyone_at_the_boundary() {
+    let b = breaker_setup(14);
+    b.t.wait(600);
+    assert_eq!(
+        b.t.pool.try_trip_stale(&b.xlm),
+        Err(Ok(Error::ConditionNotMet)),
+        "600 s is still fresh"
+    );
+    b.t.wait(1);
+    b.t.env.set_auths(&[]); // no auth needed: anyone can trip
+    b.t.pool.trip_stale(&b.xlm);
+    assert!(b.t.pool.collateral_paused(&b.xlm));
+    assert_eq!(
+        b.t.pool.try_oracle_price(&b.xlm),
+        Err(Ok(Error::CollateralPaused))
+    );
+}
+
+#[test]
+fn missing_or_non_positive_price_counts_as_stale() {
+    let b = breaker_setup(14);
+    b.ext.set(&b.ext_asset, &0, &b.now());
+    b.t.pool.trip_stale(&b.xlm);
+    assert!(b.t.pool.collateral_paused(&b.xlm));
+
+    let b2 = breaker_setup(14);
+    let other = Address::generate(&b2.t.env);
+    b2.t.pool.set_collateral(
+        &other,
+        &CollateralConfig {
+            external_asset: OracleAsset::Other(Symbol::new(&b2.t.env, "NOPE")),
+            dex_feed: DexFeed::Disabled,
+            max_deviation_bps: 500,
+            max_staleness_secs: 600,
+        },
+    );
+    b2.t.pool.trip_stale(&other);
+    assert!(b2.t.pool.collateral_paused(&other));
+}
+
+#[test]
+fn deviation_trips_above_threshold_only() {
+    let b = breaker_setup(14);
+    // Exactly 5.00%: allowed.
+    b.prices(105_000, 100_000);
+    assert_eq!(
+        b.t.pool.try_trip_deviation(&b.xlm),
+        Err(Ok(Error::ConditionNotMet))
+    );
+    // 5.001%: trips. Works in either direction (manipulated DEX price high or low).
+    b.prices(100_000, 105_001);
+    b.t.pool.trip_deviation(&b.xlm);
+    assert!(b.t.pool.collateral_paused(&b.xlm));
+}
+
+#[test]
+fn deviation_normalises_feed_decimals() {
+    let b = breaker_setup(7); // DEX feed with 7 decimals
+                              // Same price expressed in 14 vs 7 decimals: no deviation.
+    b.prices(12_000_000_000_000, 1_200_000);
+    assert_eq!(
+        b.t.pool.try_trip_deviation(&b.xlm),
+        Err(Ok(Error::ConditionNotMet))
+    );
+    b.prices(12_000_000_000_000, 1_300_000); // +8.3%
+    b.t.pool.trip_deviation(&b.xlm);
+    assert!(b.t.pool.collateral_paused(&b.xlm));
+}
+
+#[test]
+fn stale_dex_feed_blocks_settlement_price() {
+    let b = breaker_setup(14);
+    b.t.wait(700);
+    b.ext.set(&b.ext_asset, &12_000_000_000_000, &b.now()); // external fresh, DEX stale
+    assert_eq!(
+        b.t.pool.try_oracle_price(&b.xlm),
+        Err(Ok(Error::OracleUnavailable))
+    );
+    b.t.pool.trip_stale(&b.xlm);
+}
+
+#[test]
+fn clear_requires_guardian_or_admin_and_healthy_condition() {
+    let b = breaker_setup(14);
+    b.prices(100_000, 120_000);
+    b.t.pool.trip_deviation(&b.xlm);
+    let rando = Address::generate(&b.t.env);
+    assert_eq!(
+        b.t.pool.try_clear_breaker(&rando, &b.xlm),
+        Err(Ok(Error::Unauthorized))
+    );
+    // Still deviated: even the guardian can't clear.
+    assert_eq!(
+        b.t.pool.try_clear_breaker(&b.t.guardian, &b.xlm),
+        Err(Ok(Error::ConditionNotMet))
+    );
+    b.prices(100_000, 100_100);
+    b.t.pool.clear_breaker(&b.t.guardian, &b.xlm);
+    assert_eq!(b.t.env.auths()[0].0, b.t.guardian);
+    assert!(!b.t.pool.collateral_paused(&b.xlm));
+    // Admin may clear too.
+    b.prices(100_000, 120_000);
+    b.t.pool.trip_deviation(&b.xlm);
+    b.prices(100_000, 100_000);
+    let admin = b.t.pool.config().admin;
+    b.t.pool.clear_breaker(&admin, &b.xlm);
+}
+
+#[test]
+fn breaker_does_not_block_withdrawals() {
+    let b = breaker_setup(14);
+    b.t.seed_junior(1_000);
+    let s = b.t.user(1_000);
+    b.t.pool.deposit(&s, &(1_000 * USDC));
+    b.prices(100_000, 200_000);
+    b.t.pool.trip_deviation(&b.xlm);
+    b.t.wait(3_600);
+    b.t.pool.redeem(&s, &(1_000 * USDC));
+}
+
+#[test]
+fn unconfigured_and_dexless_collateral() {
+    let b = breaker_setup(14);
+    let unknown = Address::generate(&b.t.env);
+    assert_eq!(
+        b.t.pool.try_trip_stale(&unknown),
+        Err(Ok(Error::NotConfigured))
+    );
+    let dexless = Address::generate(&b.t.env);
+    b.t.pool.set_collateral(
+        &dexless,
+        &CollateralConfig {
+            external_asset: b.ext_asset.clone(),
+            dex_feed: DexFeed::Disabled,
+            max_deviation_bps: 500,
+            max_staleness_secs: 600,
+        },
+    );
+    assert_eq!(
+        b.t.pool.try_trip_deviation(&dexless),
+        Err(Ok(Error::NoDexFeed))
+    );
+    // Without a DEX feed the external price alone is usable.
+    assert!(b.t.pool.try_oracle_price(&dexless).is_ok());
+}
+
+#[test]
+fn collateral_config_bounds_and_admin_auth() {
+    let b = breaker_setup(14);
+    let c = Address::generate(&b.t.env);
+    let mut cfg = CollateralConfig {
+        external_asset: b.ext_asset.clone(),
+        dex_feed: DexFeed::Disabled,
+        max_deviation_bps: 9,
+        max_staleness_secs: 600,
+    };
+    assert_eq!(
+        b.t.pool.try_set_collateral(&c, &cfg),
+        Err(Ok(Error::InvalidConfig))
+    );
+    cfg.max_deviation_bps = 500;
+    cfg.max_staleness_secs = 59;
+    assert_eq!(
+        b.t.pool.try_set_collateral(&c, &cfg),
+        Err(Ok(Error::InvalidConfig))
+    );
+    cfg.max_staleness_secs = 600;
+    b.t.pool.set_collateral(&c, &cfg);
+    assert_eq!(b.t.env.auths()[0].0, b.t.pool.config().admin);
+}
