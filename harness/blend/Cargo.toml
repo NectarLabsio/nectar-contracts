@@ -1,0 +1,19 @@
+[package]
+name = "blend-harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Integration tests against the real Blend v2.0.0 WASM (test-only crate)."
+
+[lib]
+doctest = false
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+nectar-pool = { path = "../../contracts/nectar-pool" }
+operator-registry = { path = "../../contracts/operator-registry" }
+blend-supply-adapter = { path = "../../contracts/blend-supply-adapter" }
+blend-liquidation-executor = { path = "../../contracts/blend-liquidation-executor" }
