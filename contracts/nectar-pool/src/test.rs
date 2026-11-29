@@ -34,6 +34,8 @@ fn cfg(env: &Env, usdc: &Address, guardian: &Address) -> Config {
         fee_discount_bps: 1_000,
         keeper_bps: 1_000,
         junior_weight: 3,
+        capacity_bps: 10_000,
+        premium_grace_secs: 86_400,
     }
 }
 
@@ -1072,4 +1074,467 @@ fn collateral_config_bounds_and_admin_auth() {
     cfg.max_staleness_secs = 600;
     b.t.pool.set_collateral(&c, &cfg);
     assert_eq!(b.t.env.auths()[0].0, b.t.pool.config().admin);
+}
+
+// ------------------------------------------------------------------ commitment lines and execute
+
+mod mock_exec {
+    use soroban_sdk::{contract, contractimpl, symbol_short, token, Address, Bytes, Env};
+
+    /// mode: 0 return principal + `profit` (pre-funded), 1 return principal − 1,
+    /// 2 return exactly principal, 3 try to re-enter the pool.
+    #[contract]
+    pub struct MockExecutor;
+
+    #[contractimpl]
+    impl MockExecutor {
+        pub fn __constructor(env: Env, usdc: Address, mode: u32, profit: i128) {
+            env.storage().instance().set(&symbol_short!("usdc"), &usdc);
+            env.storage().instance().set(&symbol_short!("mode"), &mode);
+            env.storage()
+                .instance()
+                .set(&symbol_short!("profit"), &profit);
+        }
+        pub fn run(env: Env, pool: Address, _line_id: u64, amount: i128, _params: Bytes) {
+            let usdc: Address = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("usdc"))
+                .unwrap();
+            let mode: u32 = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("mode"))
+                .unwrap();
+            let profit: i128 = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("profit"))
+                .unwrap();
+            let t = token::TokenClient::new(&env, &usdc);
+            let me = env.current_contract_address();
+            match mode {
+                0 => t.transfer(&me, &pool, &(amount + profit)),
+                1 => t.transfer(&me, &pool, &(amount - 1)),
+                2 => t.transfer(&me, &pool, &amount),
+                _ => {
+                    crate::NectarPoolClient::new(&env, &pool).junior_deposit(&me, &1);
+                    t.transfer(&me, &pool, &amount);
+                }
+            }
+        }
+    }
+}
+
+mod mock_registry {
+    use soroban_sdk::{contract, contractimpl, symbol_short, Address, Env};
+
+    #[contract]
+    pub struct MockRegistry;
+
+    #[contractimpl]
+    impl MockRegistry {
+        pub fn set_active(env: Env, op: Address, active: bool) {
+            env.storage().persistent().set(&op, &active);
+        }
+        pub fn is_active(env: Env, operator: Address) -> bool {
+            env.storage().persistent().get(&operator).unwrap_or(false)
+        }
+        pub fn record_execution(env: Env, _op: Address, _ok: bool, profit: i128, _lat: u32) {
+            let n: u32 = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("n"))
+                .unwrap_or(0);
+            env.storage().instance().set(&symbol_short!("n"), &(n + 1));
+            env.storage().instance().set(&symbol_short!("p"), &profit);
+        }
+        pub fn count(env: Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&symbol_short!("n"))
+                .unwrap_or(0)
+        }
+    }
+}
+
+use soroban_sdk::Bytes;
+
+struct L<'a> {
+    b: B<'a>,
+    reg: mock_registry::MockRegistryClient<'a>,
+    op: Address,
+    payer: Address,
+    junior: Address,
+}
+
+fn lines_setup<'a>() -> L<'a> {
+    let b = breaker_setup(14);
+    let reg_id = b.t.env.register(mock_registry::MockRegistry, ());
+    let reg = mock_registry::MockRegistryClient::new(&b.t.env, &reg_id);
+    b.t.pool.set_registry(&reg_id);
+    b.t.pool.set_collateral_cap(&b.xlm, &(30_000 * USDC));
+    let junior = b.t.seed_junior(5_000);
+    for _ in 0..2 {
+        let s = b.t.user(10_000);
+        b.t.pool.deposit(&s, &(10_000 * USDC));
+    }
+    let op = Address::generate(&b.t.env);
+    reg.set_active(&op, &true);
+    let payer = b.t.user(10_000);
+    L {
+        b,
+        reg,
+        op,
+        payer,
+        junior,
+    }
+}
+
+impl L<'_> {
+    fn t(&self) -> &T<'_> {
+        &self.b.t
+    }
+    fn executor(&self, mode: u32, profit: i128) -> Address {
+        let e = self.t().env.register(
+            mock_exec::MockExecutor,
+            (self.t().usdc.address.clone(), mode, profit),
+        );
+        self.t().usdc_admin.mint(&e, &profit.max(0));
+        e
+    }
+    fn params(
+        &self,
+        executor: &Address,
+        notional: i128,
+        per: i128,
+        premium_bps: u32,
+    ) -> LineParams {
+        LineParams {
+            market: Address::generate(&self.t().env),
+            collateral: self.b.xlm.clone(),
+            executor: executor.clone(),
+            mode: Mode::Atomic,
+            notional_cap: notional,
+            per_exec_cap: per,
+            haircut_bps: 1_000,
+            discount_floor_bps: 200,
+            premium_bps_per_year: premium_bps,
+            payer: if premium_bps > 0 {
+                Some(self.payer.clone())
+            } else {
+                None
+            },
+            expiry: self.t().env.ledger().timestamp() + 365 * 86_400,
+        }
+    }
+    fn house_line(&self, executor: &Address) -> u64 {
+        self.t()
+            .pool
+            .create_line(&self.params(executor, 25_000 * USDC, 5_000 * USDC, 0))
+    }
+    fn exec(&self, id: u64, amount: i128) -> Result<i128, Error> {
+        match self
+            .t()
+            .pool
+            .try_execute(&id, &self.op, &amount, &Bytes::new(&self.t().env))
+        {
+            Ok(Ok(p)) => Ok(p),
+            Err(Ok(e)) => Err(e),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    fn assert_solvent(&self) {
+        let t = self.t();
+        let cash = t.usdc.balance(&t.pool.address);
+        let owed = t.pool.total_assets()
+            + t.pool.junior_total_assets()
+            + t.pool.fees_accrued()
+            + t.pool.prepaid_total();
+        assert!(cash >= owed, "cash {cash} < owed {owed}");
+    }
+}
+
+#[test]
+fn profitable_execution_runs_waterfall_and_pays_keeper() {
+    let l = lines_setup();
+    let ex = l.executor(0, 100 * USDC);
+    let id = l.house_line(&ex);
+    let (s0, j0) = (l.t().pool.total_assets(), l.t().pool.junior_total_assets());
+    assert_eq!(l.exec(id, 5_000 * USDC), Ok(100 * USDC));
+    // Discount waterfall: keeper 10, fee 10, net 80 split senior 20k : junior 3·5k → 80·15/35.
+    assert_eq!(l.t().usdc.balance(&l.op), 10 * USDC, "keeper share paid");
+    assert_eq!(l.t().pool.fees_accrued(), 10 * USDC);
+    let dj = l.t().pool.junior_total_assets() - j0;
+    let ds = l.t().pool.total_assets() - s0;
+    assert_eq!(dj + ds, 80 * USDC);
+    assert_eq!(dj, 342_857_142); // floor(800000000 · 15000 / 35000)
+    let line = l.t().pool.line(&id);
+    assert_eq!(
+        (line.used, line.executions, line.total_profit),
+        (0, 1, 100 * USDC)
+    );
+    assert_eq!(l.reg.count(), 1, "telemetry recorded");
+    l.assert_solvent();
+}
+
+#[test]
+fn break_even_execution_is_allowed() {
+    let l = lines_setup();
+    let ex = l.executor(2, 0);
+    let id = l.house_line(&ex);
+    assert_eq!(l.exec(id, 1_000 * USDC), Ok(0));
+    assert_eq!(l.t().pool.fees_accrued(), 0);
+    l.assert_solvent();
+}
+
+#[test]
+fn executor_returning_less_reverts_everything() {
+    let l = lines_setup();
+    let ex = l.executor(1, 0);
+    let id = l.house_line(&ex);
+    let cash = l.t().usdc.balance(&l.t().pool.address);
+    assert_eq!(l.exec(id, 1_000 * USDC), Err(Error::NotProfitable));
+    assert_eq!(
+        l.t().usdc.balance(&l.t().pool.address),
+        cash,
+        "no funds left the pool"
+    );
+    assert_eq!(l.t().pool.line(&id).used, 0);
+    assert_eq!(l.reg.count(), 0);
+}
+
+#[test]
+fn executor_cannot_reenter_the_pool() {
+    let l = lines_setup();
+    let ex = l.executor(3, 0);
+    l.t().usdc_admin.mint(&ex, &10);
+    let id = l.house_line(&ex);
+    let cash = l.t().usdc.balance(&l.t().pool.address);
+    let r = l
+        .t()
+        .pool
+        .try_execute(&id, &l.op, &(1_000 * USDC), &Bytes::new(&l.t().env));
+    assert!(r.is_err(), "re-entry must fail");
+    assert_eq!(l.t().usdc.balance(&l.t().pool.address), cash);
+}
+
+#[test]
+fn execution_guards() {
+    let l = lines_setup();
+    let ex = l.executor(2, 0);
+    let id = l.house_line(&ex);
+    assert_eq!(l.exec(id, 5_000 * USDC + 1), Err(Error::LineCapExceeded));
+    assert_eq!(l.exec(id, 0), Err(Error::InvalidAmount));
+    assert_eq!(l.exec(99, USDC), Err(Error::LineNotFound));
+    // Inactive operator.
+    l.reg.set_active(&l.op, &false);
+    assert_eq!(l.exec(id, USDC), Err(Error::OperatorInactive));
+    l.reg.set_active(&l.op, &true);
+    // Guardian pause blocks executions.
+    l.t().pool.set_paused(&true);
+    assert_eq!(l.exec(id, USDC), Err(Error::Paused));
+    l.t().pool.set_paused(&false);
+    // Tripped breaker.
+    l.b.prices(100_000, 200_000);
+    l.t().pool.trip_deviation(&l.b.xlm);
+    assert_eq!(l.exec(id, USDC), Err(Error::CollateralPaused));
+    l.b.prices(100_000, 100_000);
+    l.t().pool.clear_breaker(&l.t().guardian, &l.b.xlm);
+    // Stale price without anyone tripping: still refused.
+    l.t().wait(601);
+    assert_eq!(l.exec(id, USDC), Err(Error::OracleUnavailable));
+    l.b.prices(100_000, 100_000);
+    assert_eq!(l.exec(id, USDC), Ok(0));
+    // Deactivated line.
+    l.t().pool.update_line(
+        &id,
+        &(25_000 * USDC),
+        &(5_000 * USDC),
+        &(l.t().env.ledger().timestamp() + 1_000),
+        &false,
+    );
+    assert_eq!(l.exec(id, USDC), Err(Error::LineInactive));
+}
+
+#[test]
+fn expired_line_refuses_and_anyone_can_close_it() {
+    let l = lines_setup();
+    let ex = l.executor(2, 0);
+    let mut p = l.params(&ex, 10_000 * USDC, 1_000 * USDC, 0);
+    p.expiry = l.t().env.ledger().timestamp() + 1_000;
+    let id = l.t().pool.create_line(&p);
+    let rando = Address::generate(&l.t().env);
+    assert_eq!(
+        l.t().pool.try_close_line(&rando, &id),
+        Err(Ok(Error::Unauthorized))
+    );
+    l.t().wait(1_000);
+    l.b.prices(100_000, 100_000);
+    assert_eq!(l.exec(id, USDC), Err(Error::LineInactive));
+    l.t().pool.close_line(&rando, &id);
+    assert_eq!(l.t().pool.committed_total(), 0, "capacity released");
+}
+
+#[test]
+fn execute_requires_operator_auth() {
+    let l = lines_setup();
+    let ex = l.executor(2, 0);
+    let id = l.house_line(&ex);
+    l.exec(id, USDC).unwrap();
+    assert_eq!(l.t().env.auths()[0].0, l.op);
+}
+
+#[test]
+fn capacity_rules_on_line_creation() {
+    let l = lines_setup(); // A_s 20k + A_j 5k = 25k capacity at 1×; collateral cap 30k
+    let ex = l.executor(2, 0);
+    assert_eq!(
+        l.t()
+            .pool
+            .try_create_line(&l.params(&ex, 25_000 * USDC + 1, USDC, 0)),
+        Err(Ok(Error::CapacityExceeded))
+    );
+    l.t()
+        .pool
+        .create_line(&l.params(&ex, 20_000 * USDC, USDC, 0));
+    // Collateral cap: 20k used of 30k, but pool capacity has only 5k left.
+    assert_eq!(
+        l.t()
+            .pool
+            .try_create_line(&l.params(&ex, 6_000 * USDC, USDC, 0)),
+        Err(Ok(Error::CapacityExceeded))
+    );
+    assert_eq!(
+        l.t().pool.collateral_exposure(&l.b.xlm),
+        (20_000 * USDC, 30_000 * USDC)
+    );
+    // A collateral with no cap set can't take any line.
+    let other = Address::generate(&l.t().env);
+    let mut p = l.params(&ex, USDC, USDC, 0);
+    p.collateral = other;
+    assert_eq!(
+        l.t().pool.try_create_line(&p),
+        Err(Ok(Error::CapacityExceeded))
+    );
+}
+
+#[test]
+fn committed_lines_hold_junior_coverage() {
+    let l = lines_setup();
+    let ex = l.executor(2, 0);
+    l.t()
+        .pool
+        .create_line(&l.params(&ex, 25_000 * USDC, USDC, 0));
+    // Junior 5,000 must keep >= 10% x 25,000 committed = 2,500.
+    l.t().wait(7 * 86_400);
+    assert_eq!(
+        l.t().pool.try_junior_withdraw(&l.junior, &(2_501 * USDC)),
+        Err(Ok(Error::JuniorCoverageBreached))
+    );
+    l.t().pool.junior_withdraw(&l.junior, &(2_500 * USDC));
+    // With junior at the floor, no new line fits.
+    assert_eq!(
+        l.t().pool.try_create_line(&l.params(&ex, USDC, USDC, 0)),
+        Err(Ok(Error::CapacityExceeded))
+    );
+}
+
+#[test]
+fn invalid_line_params_rejected() {
+    let l = lines_setup();
+    let ex = l.executor(2, 0);
+    let mut p = l.params(&ex, 1_000 * USDC, 100 * USDC, 0);
+    p.mode = Mode::Hold;
+    assert_eq!(
+        l.t().pool.try_create_line(&p),
+        Err(Ok(Error::ModeNotSupported))
+    );
+    let mut p = l.params(&ex, 1_000 * USDC, 2_000 * USDC, 0);
+    assert_eq!(
+        l.t().pool.try_create_line(&p),
+        Err(Ok(Error::InvalidConfig))
+    );
+    p = l.params(&ex, 1_000 * USDC, 100 * USDC, 500);
+    p.payer = None;
+    assert_eq!(
+        l.t().pool.try_create_line(&p),
+        Err(Ok(Error::InvalidConfig))
+    );
+    p = l.params(&ex, 1_000 * USDC, 100 * USDC, 0);
+    p.expiry = l.t().env.ledger().timestamp();
+    assert_eq!(
+        l.t().pool.try_create_line(&p),
+        Err(Ok(Error::InvalidConfig))
+    );
+}
+
+#[test]
+fn premiums_stream_into_income_with_grace() {
+    let l = lines_setup();
+    let ex = l.executor(2, 0);
+    // 10,000 notional at 10%/yr → 1,000/yr. Prefund 100 (~36.5 days).
+    let id = l
+        .t()
+        .pool
+        .create_line(&l.params(&ex, 10_000 * USDC, 1_000 * USDC, 1_000));
+    assert_eq!(
+        l.exec(id, USDC),
+        Err(Error::PremiumExhausted),
+        "never funded"
+    );
+    l.t().pool.fund_premium(&l.payer, &id, &(100 * USDC));
+    assert_eq!(l.t().pool.prepaid_total(), 100 * USDC);
+    l.assert_solvent();
+
+    l.t().wait(73 * 86_400 / 10); // 7.3 days → 20 USDC earned
+    let j0 = l.t().pool.junior_total_assets();
+    assert_eq!(l.t().pool.accrue_premium(&id), 20 * USDC);
+    assert_eq!(l.t().pool.fees_accrued(), 3 * USDC, "15% premium fee");
+    assert!(l.t().pool.junior_total_assets() > j0);
+    assert_eq!(l.t().pool.prepaid_total(), 80 * USDC);
+    l.assert_solvent();
+
+    // Run out the prepaid balance, then the grace period.
+    l.t().wait(60 * 86_400);
+    l.b.prices(100_000, 100_000);
+    l.t().pool.accrue_premium(&id);
+    assert_eq!(l.t().pool.line(&id).prepaid_premium, 0);
+    assert_eq!(l.exec(id, USDC), Ok(0), "within grace");
+    l.t().wait(86_401);
+    l.b.prices(100_000, 100_000);
+    assert_eq!(l.exec(id, USDC), Err(Error::PremiumExhausted));
+    // Refunding the line restores it.
+    l.t().pool.fund_premium(&l.payer, &id, &(10 * USDC));
+    assert_eq!(l.exec(id, USDC), Ok(0));
+    l.assert_solvent();
+}
+
+#[test]
+fn closing_refunds_unearned_premium_to_payer() {
+    let l = lines_setup();
+    let ex = l.executor(2, 0);
+    let id = l
+        .t()
+        .pool
+        .create_line(&l.params(&ex, 10_000 * USDC, 1_000 * USDC, 1_000));
+    l.t().pool.fund_premium(&l.payer, &id, &(100 * USDC));
+    l.t().wait(73 * 86_400 / 10);
+    let before = l.t().usdc.balance(&l.payer);
+    let admin = l.t().pool.config().admin;
+    assert_eq!(l.t().pool.close_line(&admin, &id), 80 * USDC);
+    assert_eq!(l.t().usdc.balance(&l.payer), before + 80 * USDC);
+    assert_eq!(l.t().pool.prepaid_total(), 0);
+    assert_eq!(l.t().pool.committed_total(), 0);
+    l.assert_solvent();
+}
+
+#[test]
+fn execution_pulls_cash_from_adapter_when_short() {
+    let l = lines_setup();
+    let ex = l.executor(0, 50 * USDC);
+    let id = l.house_line(&ex);
+    let a = l.t().with_adapter(0, 24_000 * USDC); // pool keeps 1,000 cash
+    assert_eq!(l.exec(id, 5_000 * USDC), Ok(50 * USDC));
+    l.t().assert_solvent_with(&a);
 }

@@ -19,6 +19,7 @@ pub const MAX_FEE_BASE_BPS: u32 = 1_000;
 pub const MAX_FEE_PREMIUM_BPS: u32 = 2_500;
 pub const MAX_FEE_DISCOUNT_BPS: u32 = 2_000;
 pub const MAX_KEEPER_BPS: u32 = 2_500;
+pub const MAX_PREMIUM_GRACE_SECS: u64 = 30 * DAY_SECS;
 pub const MIN_JUNIOR_WEIGHT: u32 = 1;
 pub const MAX_JUNIOR_WEIGHT: u32 = 5;
 
@@ -58,6 +59,10 @@ pub struct Config {
     pub keeper_bps: u32,
     /// Junior weight per dollar for premiums and discounts (`w_j`). Default 3, range 1–5.
     pub junior_weight: u32,
+    /// Committed notional ≤ capacity_bps × (A_s + A_j). Default 10000 (1×); ceiling 10000.
+    pub capacity_bps: u32,
+    /// How long a line keeps executing after its prepaid premium runs out. Ceiling 30 days.
+    pub premium_grace_secs: u64,
 }
 
 impl Config {
@@ -75,6 +80,8 @@ impl Config {
             || self.fee_discount_bps + self.keeper_bps > MAX_BPS
             || self.junior_weight < MIN_JUNIOR_WEIGHT
             || self.junior_weight > MAX_JUNIOR_WEIGHT
+            || self.capacity_bps > MAX_BPS
+            || self.premium_grace_secs > MAX_PREMIUM_GRACE_SECS
         {
             return Err(Error::InvalidConfig);
         }
@@ -124,6 +131,17 @@ pub enum Key {
     Collateral(Address),
     /// Per-collateral breaker flag (persistent; absent = not paused).
     CollateralPaused(Address),
+    /// OperatorRegistry contract.
+    Registry,
+    NextLineId,
+    Line(u64),
+    /// Prefunded, not-yet-earned premiums held by the pool (outside the tranche ledgers).
+    PrepaidTotal,
+    /// Per-collateral cap on committed notional, and current commitment (persistent).
+    CollateralCap(Address),
+    CollateralCommitted(Address),
+    /// Execution reentrancy flag (Soroban already forbids re-entry; defence in depth).
+    Lock,
     Position(Tranche, Address),
 }
 

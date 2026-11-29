@@ -45,4 +45,19 @@ pub enum Error {
     OracleUnavailable = 19,
     /// Caller is neither guardian nor admin.
     Unauthorized = 20,
+    /// Hold mode needs RedemptionEscrow (phase 2).
+    ModeNotSupported = 21,
+    LineNotFound = 22,
+    /// Line creation/increase would breach capacity, junior coverage or the collateral cap.
+    CapacityExceeded = 23,
+    Reentrant = 24,
+    /// Line closed, deactivated or expired.
+    LineInactive = 25,
+    /// Prepaid premium exhausted and the grace period has passed.
+    PremiumExhausted = 26,
+    /// Amount above per_exec_cap or the line's remaining notional.
+    LineCapExceeded = 27,
+    OperatorInactive = 28,
+    /// The executor returned less than it was given (atomic mode requires principal back).
+    NotProfitable = 29,
 }

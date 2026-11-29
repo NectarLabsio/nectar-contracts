@@ -178,6 +178,8 @@ mod tests {
             fee_discount_bps: 1_000,
             keeper_bps: 1_000,
             junior_weight: 3,
+            capacity_bps: 10_000,
+            premium_grace_secs: 86_400,
         }
     }
 

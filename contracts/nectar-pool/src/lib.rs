@@ -17,6 +17,7 @@ mod adapter;
 mod errors;
 mod events;
 mod income;
+mod lines;
 mod math;
 mod oracle;
 mod storage;
@@ -27,12 +28,13 @@ mod test;
 pub use adapter::{YieldAdapter, YieldAdapterClient};
 pub use errors::Error;
 pub use income::{IncomeKind, LossSplit, Split};
+pub use lines::{Executor, ExecutorClient, Line, LineParams, Mode, Registry, RegistryClient};
 pub use oracle::{
     CollateralConfig, DexFeed, OracleAsset, Oracles, PriceData, Reflector, ReflectorClient,
 };
 pub use storage::{Config, Position, Tranche, TrancheState};
 
-use soroban_sdk::{contract, contractimpl, token, Address, Env};
+use soroban_sdk::{contract, contractimpl, token, Address, Bytes, Env};
 
 use math::{assets_for_mint, assets_for_redeem, bps_ceil, shares_for_deposit, shares_for_withdraw};
 use storage::DAY_SECS;
@@ -516,6 +518,114 @@ impl NectarPool {
     pub fn oracle_price(env: Env, collateral: Address) -> Result<(i128, u32, u64), Error> {
         let q = oracle::checked_price(&env, &collateral)?;
         Ok((q.price, q.decimals, q.timestamp))
+    }
+
+    // ---------------------------------------------------------------- commitment book (§4.6, §4.7)
+
+    /// Admin (moves behind the Timelock in #7).
+    pub fn set_registry(env: Env, registry: Address) {
+        storage::config(&env).admin.require_auth();
+        storage::bump_instance(&env);
+        env.storage()
+            .instance()
+            .set(&storage::Key::Registry, &registry);
+    }
+
+    /// Admin (Timelock in #7): cap on total committed notional for one collateral.
+    pub fn set_collateral_cap(env: Env, collateral: Address, cap: i128) -> Result<(), Error> {
+        storage::config(&env).admin.require_auth();
+        storage::bump_instance(&env);
+        if cap < 0 {
+            return Err(Error::InvalidConfig);
+        }
+        let k = storage::Key::CollateralCap(collateral);
+        env.storage().persistent().set(&k, &cap);
+        env.storage().persistent().extend_ttl(
+            &k,
+            storage::POSITION_THRESHOLD,
+            storage::POSITION_BUMP,
+        );
+        Ok(())
+    }
+
+    /// Admin (Timelock in #7). Underwriting is permissioned at launch.
+    pub fn create_line(env: Env, params: LineParams) -> Result<u64, Error> {
+        storage::config(&env).admin.require_auth();
+        storage::bump_instance(&env);
+        lines::create(&env, params)
+    }
+
+    /// Admin (Timelock in #7).
+    pub fn update_line(
+        env: Env,
+        id: u64,
+        notional_cap: i128,
+        per_exec_cap: i128,
+        expiry: u64,
+        active: bool,
+    ) -> Result<(), Error> {
+        storage::config(&env).admin.require_auth();
+        storage::bump_instance(&env);
+        lines::update(&env, id, notional_cap, per_exec_cap, expiry, active)
+    }
+
+    /// Admin at any time; anyone once the line has expired. Refunds unearned premium to the payer.
+    pub fn close_line(env: Env, caller: Address, id: u64) -> Result<i128, Error> {
+        caller.require_auth();
+        storage::bump_instance(&env);
+        let l = lines::load(&env, id)?;
+        if caller != storage::config(&env).admin && env.ledger().timestamp() < l.params.expiry {
+            return Err(Error::Unauthorized);
+        }
+        lines::close(&env, id)
+    }
+
+    /// Prefund a line's premium. New executions need a funded line (or one within grace).
+    pub fn fund_premium(env: Env, from: Address, id: u64, amount: i128) -> Result<i128, Error> {
+        from.require_auth();
+        storage::bump_instance(&env);
+        lines::fund(&env, &from, id, amount)
+    }
+
+    /// Anyone: stream a line's earned premium into income.
+    pub fn accrue_premium(env: Env, id: u64) -> Result<i128, Error> {
+        storage::bump_instance(&env);
+        let mut l = lines::load(&env, id)?;
+        let paid = lines::accrue(&env, &mut l)?;
+        lines::save(&env, &l);
+        Ok(paid)
+    }
+
+    /// Operator-triggered atomic execution of a line (spec §4.7). Returns realized profit.
+    pub fn execute(
+        env: Env,
+        id: u64,
+        operator: Address,
+        amount: i128,
+        params: Bytes,
+    ) -> Result<i128, Error> {
+        operator.require_auth();
+        storage::bump_instance(&env);
+        lines::execute(&env, id, &operator, amount, &params)
+    }
+
+    pub fn line(env: Env, id: u64) -> Result<Line, Error> {
+        lines::load(&env, id)
+    }
+
+    pub fn prepaid_total(env: Env) -> i128 {
+        lines::prepaid_total(&env)
+    }
+
+    pub fn collateral_exposure(env: Env, collateral: Address) -> (i128, i128) {
+        (
+            lines::collateral_committed(&env, &collateral),
+            lines::collateral_cap(&env, &collateral),
+        )
+    }
+
+    pub fn registry(env: Env) -> Option<Address> {
+        env.storage().instance().get(&storage::Key::Registry)
     }
 
     // ---------------------------------------------------------------- income

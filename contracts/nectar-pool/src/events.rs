@@ -113,3 +113,24 @@ pub struct CollateralSet {
     pub max_deviation_bps: u32,
     pub max_staleness_secs: u64,
 }
+
+#[contractevent(topics = ["line_set"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LineSet {
+    #[topic]
+    pub id: u64,
+    pub notional_cap: i128,
+    pub active: bool,
+}
+
+#[contractevent(topics = ["executed"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Executed {
+    #[topic]
+    pub line: u64,
+    #[topic]
+    pub operator: Address,
+    pub amount: i128,
+    pub profit: i128,
+    pub keeper: i128,
+}
