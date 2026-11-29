@@ -60,4 +60,8 @@ pub enum Error {
     OperatorInactive = 28,
     /// The executor returned less than it was given (atomic mode requires principal back).
     NotProfitable = 29,
+    /// Adapter still holds principal: recall it before switching adapters.
+    AdapterInUse = 30,
+    /// Supplying would leave less cash than the buffer and outstanding obligations.
+    BufferBreached = 31,
 }

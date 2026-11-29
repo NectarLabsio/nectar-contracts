@@ -401,11 +401,57 @@ impl NectarPool {
     }
 
     /// Admin-only for now; moves behind the Timelock (48h) in #7.
-    pub fn set_adapter(env: Env, adapter: Option<Address>) {
+    pub fn set_adapter(env: Env, adapter: Option<Address>) -> Result<(), Error> {
         storage::config(&env).admin.require_auth();
         storage::bump_instance(&env);
+        if adapter::principal(&env) > 0 || adapter::yield_cash(&env) > 0 {
+            return Err(Error::AdapterInUse);
+        }
         storage::set_adapter(&env, &adapter);
         events::AdapterSet { adapter }.publish(&env);
+        Ok(())
+    }
+
+    /// Anyone: supply idle cash to the adapter, keeping `adapter_buffer_bps` of tranche assets
+    /// plus fees, prepaid premiums and unbooked yield in cash. Returns adapter principal.
+    pub fn supply_to_adapter(env: Env, amount: i128) -> Result<i128, Error> {
+        storage::bump_instance(&env);
+        adapter::supply_to(&env, amount)
+    }
+
+    /// Anyone: book adapter yield as Base income (only what actually arrives).
+    pub fn harvest(env: Env) -> Result<i128, Error> {
+        storage::bump_instance(&env);
+        adapter::harvest(&env)
+    }
+
+    /// Guardian or admin: pull funds back from the adapter.
+    pub fn recall_from_adapter(env: Env, caller: Address, amount: i128) -> Result<i128, Error> {
+        let cfg = storage::config(&env);
+        if caller != cfg.guardian && caller != cfg.admin {
+            return Err(Error::Unauthorized);
+        }
+        caller.require_auth();
+        storage::bump_instance(&env);
+        adapter::recall(&env, amount)
+    }
+
+    /// Admin (Timelock): recognise a loss on adapter principal. Junior absorbs it first.
+    pub fn write_down_adapter(env: Env, amount: i128) -> Result<(), Error> {
+        storage::config(&env).admin.require_auth();
+        storage::bump_instance(&env);
+        adapter::write_down(&env, amount)
+    }
+
+    /// Everything the pool owes: A_s + A_j + fees + prepaid premiums. Invariant:
+    /// cash + adapter principal ≥ obligations.
+    pub fn obligations(env: Env) -> Result<i128, Error> {
+        adapter::book(&env)
+    }
+
+    /// (principal, yield received but not yet harvested)
+    pub fn adapter_position(env: Env) -> (i128, i128) {
+        (adapter::principal(&env), adapter::yield_cash(&env))
     }
 
     // ---------------------------------------------------------------- circuit breaker (§4.8)

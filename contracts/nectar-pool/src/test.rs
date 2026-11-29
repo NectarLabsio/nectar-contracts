@@ -36,6 +36,7 @@ fn cfg(env: &Env, usdc: &Address, guardian: &Address) -> Config {
         junior_weight: 3,
         capacity_bps: 10_000,
         premium_grace_secs: 86_400,
+        adapter_buffer_bps: 5_000,
     }
 }
 
@@ -638,6 +639,9 @@ mod mock_adapter {
                 .get(&symbol_short!("mode"))
                 .unwrap()
         }
+        pub fn supply(env: Env, _amount: i128) -> i128 {
+            Self::tok(&env).balance(&env.current_contract_address())
+        }
         pub fn withdraw_liquid(env: Env, to: Address, amount: i128) -> i128 {
             let t = Self::tok(&env);
             let bal = t.balance(&env.current_contract_address());
@@ -677,6 +681,10 @@ impl T<'_> {
         self.pool.set_adapter(&Some(a.clone()));
         self.env.as_contract(&self.pool.address, || {
             self.usdc.transfer(&self.pool.address, &a, &supplied);
+            self.env
+                .storage()
+                .instance()
+                .set(&crate::storage::Key::AdapterPrincipal, &supplied);
         });
         a
     }
@@ -1545,4 +1553,179 @@ fn upgrade_requires_admin() {
     t.env.set_auths(&[]);
     let h = soroban_sdk::BytesN::from_array(&t.env, &[1; 32]);
     assert!(t.pool.try_upgrade(&h).is_err());
+}
+
+// ------------------------------------------------------------------ adapter supply / harvest
+
+impl T<'_> {
+    /// Senior 20k, junior 5k, honest mock adapter (mode) with no funds yet.
+    fn funded_with_adapter(&self, mode: u32) -> Address {
+        self.seed_junior(5_000);
+        for _ in 0..2 {
+            let s = self.user(10_000);
+            self.pool.deposit(&s, &(10_000 * USDC));
+        }
+        self.with_adapter(mode, 0)
+    }
+    fn assert_book(&self, adapter: &Address) {
+        let cash = self.usdc.balance(&self.pool.address);
+        let (principal, _) = self.pool.adapter_position();
+        let owed = self.pool.obligations();
+        assert!(
+            cash + principal >= owed,
+            "cash {cash} + principal {principal} < owed {owed}"
+        );
+        assert!(
+            self.usdc.balance(adapter) >= principal,
+            "adapter holds its principal"
+        );
+    }
+}
+
+#[test]
+fn supply_to_adapter_keeps_the_buffer() {
+    let t = setup();
+    let a = t.funded_with_adapter(0);
+    // 50% of 25,000 must stay in cash.
+    assert_eq!(
+        t.pool.try_supply_to_adapter(&(12_500 * USDC + 1)),
+        Err(Ok(Error::BufferBreached))
+    );
+    t.env.set_auths(&[]); // permissionless
+    assert_eq!(t.pool.supply_to_adapter(&(12_500 * USDC)), 12_500 * USDC);
+    assert_eq!(t.usdc.balance(&a), 12_500 * USDC);
+    assert_eq!(t.pool.adapter_position(), (12_500 * USDC, 0));
+    t.assert_book(&a);
+}
+
+#[test]
+fn harvest_books_only_what_arrives() {
+    let t = setup();
+    let a = t.funded_with_adapter(0);
+    t.pool.supply_to_adapter(&(10_000 * USDC));
+    t.usdc_admin.mint(&a, &(100 * USDC)); // Blend interest
+    let before = t.pool.total_assets() + t.pool.junior_total_assets();
+    assert_eq!(t.pool.harvest(), 100 * USDC);
+    assert_eq!(
+        t.pool.total_assets() + t.pool.junior_total_assets() + t.pool.fees_accrued(),
+        before + 100 * USDC
+    );
+    assert_eq!(
+        t.usdc.balance(&a),
+        10_000 * USDC,
+        "principal stays deployed"
+    );
+    assert_eq!(t.pool.harvest(), 0, "nothing new");
+    t.assert_book(&a);
+}
+
+#[test]
+fn harvest_ignores_an_adapter_that_claims_but_does_not_pay() {
+    let t = setup();
+    let a = t.funded_with_adapter(3);
+    t.pool.supply_to_adapter(&(10_000 * USDC));
+    t.usdc_admin.mint(&a, &(100 * USDC));
+    let before = t.pool.total_assets();
+    assert_eq!(t.pool.harvest(), 0);
+    assert_eq!(t.pool.total_assets(), before);
+}
+
+#[test]
+fn withdrawal_pulls_repay_principal_first_and_excess_waits_for_harvest() {
+    let t = setup();
+    let a = t.funded_with_adapter(0);
+    t.pool.supply_to_adapter(&(12_500 * USDC));
+    t.usdc_admin.mint(&a, &(50 * USDC));
+    // Ask for more cash than the pool holds, forcing a pull from the adapter.
+    let (p0, _) = t.pool.adapter_position();
+    t.env.as_contract(&t.pool.address, || {
+        crate::adapter::ensure_cash(&t.env, 12_500 * USDC + 1_000 * USDC).unwrap();
+    });
+    let (p1, y1) = t.pool.adapter_position();
+    assert_eq!(p0 - p1, 1_000 * USDC, "principal repaid by what came back");
+    assert_eq!(y1, 0);
+    // Pull everything: the 50 above principal lands in yield cash, then harvest books it.
+    t.env.as_contract(&t.pool.address, || {
+        crate::adapter::ensure_cash(&t.env, 25_000 * USDC + 50 * USDC).unwrap();
+    });
+    assert_eq!(t.pool.adapter_position(), (0, 50 * USDC));
+    assert_eq!(t.pool.harvest(), 50 * USDC);
+    assert_eq!(t.pool.adapter_position(), (0, 0));
+    t.assert_book(&a);
+}
+
+#[test]
+fn recall_and_adapter_switch() {
+    let t = setup();
+    let a = t.funded_with_adapter(0);
+    t.pool.supply_to_adapter(&(5_000 * USDC));
+    let other = Address::generate(&t.env);
+    assert_eq!(
+        t.pool.try_set_adapter(&Some(other.clone())),
+        Err(Ok(Error::AdapterInUse))
+    );
+    let rando = Address::generate(&t.env);
+    assert_eq!(
+        t.pool.try_recall_from_adapter(&rando, &(5_000 * USDC)),
+        Err(Ok(Error::Unauthorized))
+    );
+    assert_eq!(
+        t.pool.recall_from_adapter(&t.guardian, &(5_000 * USDC)),
+        5_000 * USDC
+    );
+    assert_eq!(t.env.auths()[0].0, t.guardian);
+    assert_eq!(t.usdc.balance(&a), 0);
+    t.pool.set_adapter(&Some(other));
+}
+
+#[test]
+fn adapter_loss_write_down_hits_junior_first() {
+    let t = setup();
+    let a = t.funded_with_adapter(0);
+    t.pool.supply_to_adapter(&(10_000 * USDC));
+    assert_eq!(
+        t.pool.try_write_down_adapter(&(10_000 * USDC + 1)),
+        Err(Ok(Error::InvalidAmount))
+    );
+    // Blend bad debt: the adapter lost 1,000.
+    t.env.as_contract(&a, || {
+        t.usdc
+            .transfer(&a, Address::generate(&t.env), &(1_000 * USDC));
+    });
+    let (s0, j0) = (t.pool.total_assets(), t.pool.junior_total_assets());
+    t.pool.write_down_adapter(&(1_000 * USDC));
+    assert_eq!(t.env.auths()[0].0, t.pool.config().admin);
+    assert_eq!(t.pool.junior_total_assets(), j0 - 1_000 * USDC);
+    assert_eq!(t.pool.total_assets(), s0);
+    assert_eq!(t.pool.adapter_position().0, 9_000 * USDC);
+    t.assert_book(&a);
+}
+
+#[test]
+fn fees_and_prepaid_are_never_lent_out() {
+    let t = setup();
+    let a = t.funded_with_adapter(0);
+    // Premium income creates 150 of fees owed in cash.
+    t.income(IncomeKind::Premium, 1_000 * USDC);
+    let fees = t.pool.fees_accrued();
+    assert!(fees > 0);
+    let tranche = t.pool.total_assets() + t.pool.junior_total_assets();
+    let cash = t.usdc.balance(&t.pool.address);
+    let max = cash - (tranche + 1) / 2 - fees;
+    assert_eq!(
+        t.pool.try_supply_to_adapter(&(max + 1)),
+        Err(Ok(Error::BufferBreached))
+    );
+    t.pool.supply_to_adapter(&max);
+    t.assert_book(&a);
+}
+
+#[test]
+fn supply_blocked_while_paused_but_recall_is_not() {
+    let t = setup();
+    t.funded_with_adapter(0);
+    t.pool.supply_to_adapter(&USDC);
+    t.pool.set_paused(&true);
+    assert_eq!(t.pool.try_supply_to_adapter(&USDC), Err(Ok(Error::Paused)));
+    assert_eq!(t.pool.recall_from_adapter(&t.guardian, &USDC), USDC);
 }

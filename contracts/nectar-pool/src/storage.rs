@@ -63,6 +63,8 @@ pub struct Config {
     pub capacity_bps: u32,
     /// How long a line keeps executing after its prepaid premium runs out. Ceiling 30 days.
     pub premium_grace_secs: u64,
+    /// Cash kept in the pool when supplying to the adapter, as bps of A_s + A_j. Launch 5000.
+    pub adapter_buffer_bps: u32,
 }
 
 impl Config {
@@ -82,6 +84,7 @@ impl Config {
             || self.junior_weight > MAX_JUNIOR_WEIGHT
             || self.capacity_bps > MAX_BPS
             || self.premium_grace_secs > MAX_PREMIUM_GRACE_SECS
+            || self.adapter_buffer_bps > MAX_BPS
         {
             return Err(Error::InvalidConfig);
         }
@@ -140,6 +143,10 @@ pub enum Key {
     /// Per-collateral cap on committed notional, and current commitment (persistent).
     CollateralCap(Address),
     CollateralCommitted(Address),
+    /// USDC supplied to the adapter and not yet returned (principal, not yield).
+    AdapterPrincipal,
+    /// Adapter payouts received above principal, waiting for `harvest` to book them as income.
+    AdapterYieldCash,
     /// Execution reentrancy flag (Soroban already forbids re-entry; defence in depth).
     Lock,
     Position(Tranche, Address),

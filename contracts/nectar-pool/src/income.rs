@@ -180,6 +180,7 @@ mod tests {
             junior_weight: 3,
             capacity_bps: 10_000,
             premium_grace_secs: 86_400,
+            adapter_buffer_bps: 5_000,
         }
     }
 

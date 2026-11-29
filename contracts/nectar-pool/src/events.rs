@@ -134,3 +134,20 @@ pub struct Executed {
     pub profit: i128,
     pub keeper: i128,
 }
+
+#[contractevent(topics = ["adapter_supplied"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdapterSupplied {
+    #[topic]
+    pub adapter: Address,
+    pub amount: i128,
+    pub principal: i128,
+}
+
+#[contractevent(topics = ["harvested"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Harvested {
+    #[topic]
+    pub adapter: Address,
+    pub gross: i128,
+}
