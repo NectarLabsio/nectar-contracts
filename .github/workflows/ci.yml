@@ -1,0 +1,27 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --all
+      - name: Install stellar-cli 30.0.1
+        run: |
+          curl -fsSL -o /tmp/stellar.tgz https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz
+          sudo tar -xzf /tmp/stellar.tgz -C /usr/local/bin stellar
+          stellar --version
+      - name: Build wasm
+        run: stellar contract build
+      - name: Wasm sizes
+        run: ls -l target/wasm32v1-none/release/*.wasm
