@@ -70,3 +70,19 @@ pub struct TrancheReset {
     pub tranche: u32,
     pub epoch: u32,
 }
+
+#[contractevent(topics = ["adapter_pulled"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdapterPulled {
+    #[topic]
+    pub adapter: Address,
+    pub requested: i128,
+    /// Verified by balance delta, not by the adapter's return value.
+    pub received: i128,
+}
+
+#[contractevent(topics = ["adapter_set"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdapterSet {
+    pub adapter: Option<Address>,
+}

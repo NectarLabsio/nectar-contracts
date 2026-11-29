@@ -13,6 +13,7 @@
 //! - Assets are tracked in internal ledgers, never read from the token balance, so
 //!   direct USDC donations can't move the share price.
 
+mod adapter;
 mod errors;
 mod events;
 mod income;
@@ -22,6 +23,7 @@ mod storage;
 #[cfg(test)]
 mod test;
 
+pub use adapter::{YieldAdapter, YieldAdapterClient};
 pub use errors::Error;
 pub use income::{IncomeKind, LossSplit, Split};
 pub use storage::{Config, Position, Tranche, TrancheState};
@@ -157,9 +159,8 @@ fn exit(env: &Env, t: Tranche, owner: &Address, amt: Amount) -> Result<(i128, i1
         return Err(Error::CooldownActive);
     }
     // Withdrawals are deliberately NOT gated on `paused` (spec §2.6, §4.5).
-    if assets > cash(env) {
-        return Err(Error::Illiquid);
-    }
+    // Cash first, then the adapter's liquid funds (verified by balance delta).
+    adapter::ensure_cash(env, assets)?;
 
     ts.assets = ts.assets.checked_sub(assets).ok_or(Error::MathOverflow)?;
     ts.shares = ts.shares.checked_sub(shares).ok_or(Error::MathOverflow)?;
@@ -221,7 +222,8 @@ fn max_withdraw_of(env: &Env, t: Tranche, owner: &Address) -> Result<i128, Error
         return Ok(0);
     }
     let owned = convert(env, t, pos.shares, Conv::Redeem)?;
-    let mut max = owned.min(cash(env));
+    let liquid = cash(env).saturating_add(adapter::liquid_capacity(env));
+    let mut max = owned.min(liquid);
     if t == Tranche::Junior {
         let ts = storage::tranche(env, Tranche::Junior);
         let senior = storage::tranche(env, Tranche::Senior);
@@ -386,6 +388,18 @@ impl NectarPool {
     /// Protocol fees held by the pool outside the tranche ledgers.
     pub fn fees_accrued(env: Env) -> i128 {
         storage::fees_accrued(&env)
+    }
+
+    pub fn adapter(env: Env) -> Option<Address> {
+        storage::adapter(&env)
+    }
+
+    /// Admin-only for now; moves behind the Timelock (48h) in #7.
+    pub fn set_adapter(env: Env, adapter: Option<Address>) {
+        storage::config(&env).admin.require_auth();
+        storage::bump_instance(&env);
+        storage::set_adapter(&env, &adapter);
+        events::AdapterSet { adapter }.publish(&env);
     }
 
     // ---------------------------------------------------------------- income

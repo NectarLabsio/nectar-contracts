@@ -606,3 +606,194 @@ fn fee_config_ceilings_enforced() {
         assert!(r.is_err(), "case {bad} accepted");
     }
 }
+
+// ------------------------------------------------------------------ adapter liquidity fallback
+
+mod mock_adapter {
+    use soroban_sdk::{contract, contractimpl, symbol_short, token, Address, Env};
+
+    /// mode: 0 honest, 1 pays half but claims full, 2 reverts, 3 pays nothing but claims full.
+    #[contract]
+    pub struct MockAdapter;
+
+    #[contractimpl]
+    impl MockAdapter {
+        pub fn __constructor(env: Env, usdc: Address, mode: u32) {
+            env.storage().instance().set(&symbol_short!("usdc"), &usdc);
+            env.storage().instance().set(&symbol_short!("mode"), &mode);
+        }
+        fn tok(env: &Env) -> token::TokenClient<'_> {
+            let a: Address = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("usdc"))
+                .unwrap();
+            token::TokenClient::new(env, &a)
+        }
+        fn mode(env: &Env) -> u32 {
+            env.storage()
+                .instance()
+                .get(&symbol_short!("mode"))
+                .unwrap()
+        }
+        pub fn withdraw_liquid(env: Env, to: Address, amount: i128) -> i128 {
+            let t = Self::tok(&env);
+            let bal = t.balance(&env.current_contract_address());
+            match Self::mode(&env) {
+                0 => {
+                    let send = amount.min(bal);
+                    t.transfer(&env.current_contract_address(), &to, &send);
+                    send
+                }
+                1 => {
+                    t.transfer(&env.current_contract_address(), &to, &(amount / 2).min(bal));
+                    amount
+                }
+                2 => panic!("adapter exploded"),
+                _ => amount,
+            }
+        }
+        pub fn total_managed_assets(env: Env) -> i128 {
+            Self::tok(&env).balance(&env.current_contract_address())
+        }
+        pub fn liquid_assets(env: Env) -> i128 {
+            if Self::mode(&env) == 2 {
+                panic!("adapter exploded");
+            }
+            Self::tok(&env).balance(&env.current_contract_address())
+        }
+    }
+}
+
+impl T<'_> {
+    /// Install a mock adapter and move `supplied` USDC of pool cash into it
+    /// (simulating the supply path that lands with #8).
+    fn with_adapter(&self, mode: u32, supplied: i128) -> Address {
+        let a = self
+            .env
+            .register(mock_adapter::MockAdapter, (self.usdc.address.clone(), mode));
+        self.pool.set_adapter(&Some(a.clone()));
+        self.env.as_contract(&self.pool.address, || {
+            self.usdc.transfer(&self.pool.address, &a, &supplied);
+        });
+        a
+    }
+    fn assert_solvent_with(&self, adapter: &Address) {
+        let held = self.usdc.balance(&self.pool.address) + self.usdc.balance(adapter);
+        let owed =
+            self.pool.total_assets() + self.pool.junior_total_assets() + self.pool.fees_accrued();
+        assert!(held >= owed, "held {held} < owed {owed}");
+    }
+}
+
+#[test]
+fn withdraw_pulls_shortfall_from_honest_adapter() {
+    let t = setup();
+    t.seed_junior(1_000);
+    let s = t.user(5_000);
+    t.pool.deposit(&s, &(5_000 * USDC));
+    let a = t.with_adapter(0, 4_500 * USDC); // pool keeps 1,500 cash
+    t.wait(3_600);
+    assert_eq!(
+        t.pool.max_withdraw(&s),
+        5_000 * USDC,
+        "includes adapter liquidity"
+    );
+    t.pool.withdraw(&s, &(3_000 * USDC));
+    assert_eq!(t.usdc.balance(&s), 3_000 * USDC);
+    assert_eq!(
+        t.usdc.balance(&t.pool.address),
+        0,
+        "pulled exactly the shortfall"
+    );
+    assert_eq!(t.usdc.balance(&a), 3_000 * USDC);
+    t.assert_solvent_with(&a);
+}
+
+#[test]
+fn short_paying_adapter_cannot_make_pool_pay_from_nothing() {
+    let t = setup();
+    t.seed_junior(1_000);
+    let s = t.user(5_000);
+    t.pool.deposit(&s, &(5_000 * USDC));
+    let a = t.with_adapter(1, 4_500 * USDC);
+    t.wait(3_600);
+    // Shortfall 1,500, the adapter sends 750 but claims 1,500 → the pool must refuse.
+    assert_eq!(
+        t.pool.try_withdraw(&s, &(3_000 * USDC)),
+        Err(Ok(Error::Illiquid))
+    );
+    // A failed call rolls back entirely: ledgers and balances unchanged.
+    assert_eq!(t.pool.total_assets(), 5_000 * USDC);
+    assert_eq!(t.pool.balance(&s), 5_000 * USDC);
+    assert_eq!(t.usdc.balance(&t.pool.address), 1_500 * USDC);
+    // Within cash, withdrawals still work.
+    t.pool.withdraw(&s, &(1_500 * USDC));
+    t.assert_solvent_with(&a);
+}
+
+#[test]
+fn lying_adapter_that_pays_nothing_is_illiquid() {
+    let t = setup();
+    t.seed_junior(1_000);
+    let s = t.user(5_000);
+    t.pool.deposit(&s, &(5_000 * USDC));
+    let a = t.with_adapter(3, 4_500 * USDC);
+    t.wait(3_600);
+    assert_eq!(
+        t.pool.try_withdraw(&s, &(2_000 * USDC)),
+        Err(Ok(Error::Illiquid))
+    );
+    t.assert_solvent_with(&a);
+}
+
+#[test]
+fn reverting_adapter_becomes_illiquid_not_a_panic() {
+    let t = setup();
+    t.seed_junior(1_000);
+    let s = t.user(5_000);
+    t.pool.deposit(&s, &(5_000 * USDC));
+    let a = t.with_adapter(2, 4_500 * USDC);
+    t.wait(3_600);
+    assert_eq!(
+        t.pool.max_withdraw(&s),
+        1_500 * USDC,
+        "failing adapter reports 0 liquidity"
+    );
+    assert_eq!(
+        t.pool.try_withdraw(&s, &(2_000 * USDC)),
+        Err(Ok(Error::Illiquid))
+    );
+    t.pool.withdraw(&s, &(1_500 * USDC));
+    t.assert_solvent_with(&a);
+}
+
+#[test]
+fn no_adapter_shortfall_is_illiquid() {
+    let t = setup();
+    t.seed_junior(1_000);
+    let s = t.user(5_000);
+    t.pool.deposit(&s, &(5_000 * USDC));
+    // Remove cash without an adapter (simulates funds deployed elsewhere).
+    let sink = Address::generate(&t.env);
+    t.env.as_contract(&t.pool.address, || {
+        t.usdc.transfer(&t.pool.address, &sink, &(5_500 * USDC));
+    });
+    t.wait(3_600);
+    assert_eq!(
+        t.pool.try_withdraw(&s, &(501 * USDC)),
+        Err(Ok(Error::Illiquid))
+    );
+    assert_eq!(t.pool.max_withdraw(&s), 500 * USDC);
+}
+
+#[test]
+fn set_adapter_is_admin_only_and_removable() {
+    let t = setup();
+    let a = Address::generate(&t.env);
+    t.pool.set_adapter(&Some(a.clone()));
+    assert_eq!(t.env.auths()[0].0, t.pool.config().admin);
+    assert_eq!(t.pool.adapter(), Some(a));
+    t.pool.set_adapter(&None);
+    assert_eq!(t.pool.adapter(), None);
+}

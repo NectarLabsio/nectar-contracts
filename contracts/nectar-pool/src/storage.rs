@@ -116,6 +116,8 @@ pub enum Key {
     CommittedTotal,
     /// Protocol fees accrued and not yet claimed (cash the pool holds outside tranche ledgers).
     FeesAccrued,
+    /// Yield adapter (untrusted module). None = no adapter.
+    Adapter,
     Position(Tranche, Address),
 }
 
@@ -176,6 +178,17 @@ pub fn fees_accrued(env: &Env) -> i128 {
 
 pub fn set_fees_accrued(env: &Env, v: i128) {
     env.storage().instance().set(&Key::FeesAccrued, &v);
+}
+
+pub fn adapter(env: &Env) -> Option<Address> {
+    env.storage().instance().get(&Key::Adapter)
+}
+
+pub fn set_adapter(env: &Env, a: &Option<Address>) {
+    match a {
+        Some(a) => env.storage().instance().set(&Key::Adapter, a),
+        None => env.storage().instance().remove(&Key::Adapter),
+    }
 }
 
 pub fn position(env: &Env, t: Tranche, owner: &Address) -> Position {
