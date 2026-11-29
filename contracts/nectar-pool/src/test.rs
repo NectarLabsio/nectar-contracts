@@ -1538,3 +1538,11 @@ fn execution_pulls_cash_from_adapter_when_short() {
     assert_eq!(l.exec(id, 5_000 * USDC), Ok(50 * USDC));
     l.t().assert_solvent_with(&a);
 }
+
+#[test]
+fn upgrade_requires_admin() {
+    let t = setup();
+    t.env.set_auths(&[]);
+    let h = soroban_sdk::BytesN::from_array(&t.env, &[1; 32]);
+    assert!(t.pool.try_upgrade(&h).is_err());
+}

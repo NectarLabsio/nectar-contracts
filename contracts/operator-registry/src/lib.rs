@@ -9,8 +9,8 @@
 //! Only the configured pool may record execution telemetry.
 
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, token, Address, Env,
-    String, Vec,
+    contract, contracterror, contractevent, contractimpl, contracttype, token, Address, BytesN,
+    ContractExecutable, Env, String, Vec,
 };
 
 #[cfg(test)]
@@ -413,6 +413,13 @@ impl OperatorRegistry {
 
     pub fn pool(env: Env) -> Option<Address> {
         env.storage().instance().get(&Key::Pool)
+    }
+
+    /// Admin = Timelock in production, so an upgrade always waits the 7-day upgrade delay.
+    pub fn upgrade(env: Env, wasm_hash: BytesN<32>) {
+        cfg(&env).admin.require_auth();
+        env.deployer()
+            .update_current_contract(ContractExecutable::Wasm(wasm_hash));
     }
 
     pub fn version(_env: Env) -> u32 {

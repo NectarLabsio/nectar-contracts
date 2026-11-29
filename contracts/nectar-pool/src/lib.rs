@@ -34,7 +34,7 @@ pub use oracle::{
 };
 pub use storage::{Config, Position, Tranche, TrancheState};
 
-use soroban_sdk::{contract, contractimpl, token, Address, Bytes, Env};
+use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, ContractExecutable, Env};
 
 use math::{assets_for_mint, assets_for_redeem, bps_ceil, shares_for_deposit, shares_for_withdraw};
 use storage::DAY_SECS;
@@ -670,6 +670,13 @@ impl NectarPool {
         storage::bump_instance(&env);
         storage::set_paused(&env, paused);
         events::PausedSet { paused }.publish(&env);
+    }
+
+    /// Admin = Timelock in production, so an upgrade always waits the 7-day upgrade delay.
+    pub fn upgrade(env: Env, wasm_hash: BytesN<32>) {
+        storage::config(&env).admin.require_auth();
+        env.deployer()
+            .update_current_contract(ContractExecutable::Wasm(wasm_hash));
     }
 
     pub fn version(_env: Env) -> u32 {

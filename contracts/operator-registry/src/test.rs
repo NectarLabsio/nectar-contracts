@@ -228,3 +228,11 @@ fn unknown_operator_is_inactive() {
     let t = setup();
     assert!(!t.reg.is_active(&Address::generate(&t.env)));
 }
+
+#[test]
+fn upgrade_requires_admin() {
+    let t = setup();
+    t.env.set_auths(&[]);
+    let h = soroban_sdk::BytesN::from_array(&t.env, &[1; 32]);
+    assert!(t.reg.try_upgrade(&h).is_err());
+}
