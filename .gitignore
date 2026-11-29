@@ -5,3 +5,4 @@ target/
 .soroban/
 .stellar/
 *.log
+test_snapshots/

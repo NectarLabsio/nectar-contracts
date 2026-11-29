@@ -29,4 +29,8 @@ pub enum Error {
     Illiquid = 11,
     /// A junior withdrawal would breach `min_coverage_bps` or `min_junior_ratio_bps`.
     JuniorCoverageBreached = 12,
+    /// Launch Boost needs senior depositors to credit; otherwise funds would be stranded.
+    NoSeniorDepositors = 13,
+    /// No protocol fees are accrued.
+    NothingToClaim = 14,
 }

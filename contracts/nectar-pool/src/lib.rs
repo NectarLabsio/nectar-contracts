@@ -1,9 +1,9 @@
 #![no_std]
 //! NectarPool: Nectar Protocol v2 core vault (spec §4).
 //!
-//! This module implements the tranche ledgers and deposits/withdrawals (§4.1, §4.5).
-//! Income, losses, commitment lines, execution and the circuit breaker come in later
-//! issues and plug into the same ledgers.
+//! Implemented: tranche ledgers and deposits/withdrawals (§4.1, §4.5); the income
+//! waterfall, loss allocation, Launch Boost and protocol fees (§4.3, §4.4).
+//! Commitment lines, execution and the circuit breaker come in later issues.
 //!
 //! Interface notes:
 //! - Senior uses SEP-56 names (`deposit`, `mint`, `withdraw`, `redeem`, `total_assets`,
@@ -15,6 +15,7 @@
 
 mod errors;
 mod events;
+mod income;
 mod math;
 mod storage;
 
@@ -22,11 +23,12 @@ mod storage;
 mod test;
 
 pub use errors::Error;
+pub use income::{IncomeKind, LossSplit, Split};
 pub use storage::{Config, Position, Tranche, TrancheState};
 
 use soroban_sdk::{contract, contractimpl, token, Address, Env};
 
-use math::{bps_ceil, to_assets, to_shares, Rounding};
+use math::{assets_for_mint, assets_for_redeem, bps_ceil, shares_for_deposit, shares_for_withdraw};
 use storage::DAY_SECS;
 
 #[contract]
@@ -58,13 +60,13 @@ fn enter(env: &Env, t: Tranche, from: &Address, amt: Amount) -> Result<(i128, i1
             if a <= 0 {
                 return Err(Error::InvalidAmount);
             }
-            (a, to_shares(a, ts.assets, ts.shares, Rounding::Floor)?)
+            (a, shares_for_deposit(a, ts.assets, ts.shares)?)
         }
         Amount::Shares(s) => {
             if s <= 0 {
                 return Err(Error::InvalidAmount);
             }
-            (to_assets(s, ts.assets, ts.shares, Rounding::Ceil)?, s)
+            (assets_for_mint(s, ts.assets, ts.shares)?, s)
         }
     };
     if shares <= 0 || assets <= 0 {
@@ -133,13 +135,13 @@ fn exit(env: &Env, t: Tranche, owner: &Address, amt: Amount) -> Result<(i128, i1
             if a <= 0 {
                 return Err(Error::InvalidAmount);
             }
-            (a, to_shares(a, ts.assets, ts.shares, Rounding::Ceil)?)
+            (a, shares_for_withdraw(a, ts.assets, ts.shares)?)
         }
         Amount::Shares(s) => {
             if s <= 0 {
                 return Err(Error::InvalidAmount);
             }
-            (to_assets(s, ts.assets, ts.shares, Rounding::Floor)?, s)
+            (assets_for_redeem(s, ts.assets, ts.shares)?, s)
         }
     };
     if shares <= 0 || assets <= 0 {
@@ -190,15 +192,25 @@ fn exit(env: &Env, t: Tranche, owner: &Address, amt: Amount) -> Result<(i128, i1
     Ok((assets, shares))
 }
 
-fn convert(env: &Env, t: Tranche, v: i128, to_sh: bool, r: Rounding) -> Result<i128, Error> {
+/// Which user-facing conversion a view mirrors.
+#[derive(Copy, Clone)]
+enum Conv {
+    Deposit,
+    Mint,
+    Withdraw,
+    Redeem,
+}
+
+fn convert(env: &Env, t: Tranche, v: i128, c: Conv) -> Result<i128, Error> {
     if v < 0 {
         return Err(Error::InvalidAmount);
     }
     let ts = storage::tranche(env, t);
-    if to_sh {
-        to_shares(v, ts.assets, ts.shares, r)
-    } else {
-        to_assets(v, ts.assets, ts.shares, r)
+    match c {
+        Conv::Deposit => shares_for_deposit(v, ts.assets, ts.shares),
+        Conv::Mint => assets_for_mint(v, ts.assets, ts.shares),
+        Conv::Withdraw => shares_for_withdraw(v, ts.assets, ts.shares),
+        Conv::Redeem => assets_for_redeem(v, ts.assets, ts.shares),
     }
 }
 
@@ -208,7 +220,7 @@ fn max_withdraw_of(env: &Env, t: Tranche, owner: &Address) -> Result<i128, Error
     if env.ledger().timestamp() < pos.last_deposit.saturating_add(cfg.cooldown_secs) {
         return Ok(0);
     }
-    let owned = convert(env, t, pos.shares, false, Rounding::Floor)?;
+    let owned = convert(env, t, pos.shares, Conv::Redeem)?;
     let mut max = owned.min(cash(env));
     if t == Tranche::Junior {
         let ts = storage::tranche(env, Tranche::Junior);
@@ -275,27 +287,27 @@ impl NectarPool {
     }
 
     pub fn convert_to_shares(env: Env, assets: i128) -> Result<i128, Error> {
-        convert(&env, Tranche::Senior, assets, true, Rounding::Floor)
+        convert(&env, Tranche::Senior, assets, Conv::Deposit)
     }
 
     pub fn convert_to_assets(env: Env, shares: i128) -> Result<i128, Error> {
-        convert(&env, Tranche::Senior, shares, false, Rounding::Floor)
+        convert(&env, Tranche::Senior, shares, Conv::Redeem)
     }
 
     pub fn preview_deposit(env: Env, assets: i128) -> Result<i128, Error> {
-        convert(&env, Tranche::Senior, assets, true, Rounding::Floor)
+        convert(&env, Tranche::Senior, assets, Conv::Deposit)
     }
 
     pub fn preview_mint(env: Env, shares: i128) -> Result<i128, Error> {
-        convert(&env, Tranche::Senior, shares, false, Rounding::Ceil)
+        convert(&env, Tranche::Senior, shares, Conv::Mint)
     }
 
     pub fn preview_withdraw(env: Env, assets: i128) -> Result<i128, Error> {
-        convert(&env, Tranche::Senior, assets, true, Rounding::Ceil)
+        convert(&env, Tranche::Senior, assets, Conv::Withdraw)
     }
 
     pub fn preview_redeem(env: Env, shares: i128) -> Result<i128, Error> {
-        convert(&env, Tranche::Senior, shares, false, Rounding::Floor)
+        convert(&env, Tranche::Senior, shares, Conv::Redeem)
     }
 
     /// Assets `owner` can withdraw right now: 0 inside the cooldown, otherwise capped by liquid cash.
@@ -342,11 +354,11 @@ impl NectarPool {
     }
 
     pub fn junior_convert_to_shares(env: Env, assets: i128) -> Result<i128, Error> {
-        convert(&env, Tranche::Junior, assets, true, Rounding::Floor)
+        convert(&env, Tranche::Junior, assets, Conv::Deposit)
     }
 
     pub fn junior_convert_to_assets(env: Env, shares: i128) -> Result<i128, Error> {
-        convert(&env, Tranche::Junior, shares, false, Rounding::Floor)
+        convert(&env, Tranche::Junior, shares, Conv::Redeem)
     }
 
     pub fn junior_max_withdraw(env: Env, owner: Address) -> Result<i128, Error> {
@@ -369,6 +381,47 @@ impl NectarPool {
 
     pub fn committed_total(env: Env) -> i128 {
         storage::committed_total(&env)
+    }
+
+    /// Protocol fees held by the pool outside the tranche ledgers.
+    pub fn fees_accrued(env: Env) -> i128 {
+        storage::fees_accrued(&env)
+    }
+
+    // ---------------------------------------------------------------- income
+
+    /// Launch Boost: anyone may gift USDC to Senior holders (spec §4.3). Senior only, no
+    /// protocol fee, own event (`income` kind 3) so the UI shows it as a separate APY line.
+    /// Allowed while paused: it only adds value.
+    pub fn add_profit(env: Env, from: Address, amount: i128) -> Result<i128, Error> {
+        from.require_auth();
+        storage::bump_instance(&env);
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if storage::tranche(&env, Tranche::Senior).shares == 0 {
+            return Err(Error::NoSeniorDepositors);
+        }
+        token_client(&env).transfer(&from, env.current_contract_address(), &amount);
+        income::apply_income(&env, IncomeKind::Boost, amount)?;
+        Ok(amount)
+    }
+
+    /// Admin-only: sweep accrued protocol fees to `to`.
+    pub fn claim_fees(env: Env, to: Address) -> Result<i128, Error> {
+        storage::config(&env).admin.require_auth();
+        storage::bump_instance(&env);
+        let amount = storage::fees_accrued(&env);
+        if amount <= 0 {
+            return Err(Error::NothingToClaim);
+        }
+        if amount > cash(&env) {
+            return Err(Error::Illiquid);
+        }
+        storage::set_fees_accrued(&env, 0);
+        token_client(&env).transfer(&env.current_contract_address(), &to, &amount);
+        events::FeesClaimed { to, amount }.publish(&env);
+        Ok(amount)
     }
 
     /// Guardian-only. Blocks deposits (and later executions/new lines). Never blocks withdrawals.

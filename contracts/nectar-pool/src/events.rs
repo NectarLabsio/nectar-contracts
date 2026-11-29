@@ -28,3 +28,45 @@ pub struct Withdraw {
 pub struct PausedSet {
     pub paused: bool,
 }
+
+/// `kind`: 0 base, 1 premium, 2 discount, 3 boost. `fee + keeper + senior + junior == gross`.
+#[contractevent(topics = ["income"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Income {
+    #[topic]
+    pub kind: u32,
+    pub gross: i128,
+    pub fee: i128,
+    pub keeper: i128,
+    pub senior: i128,
+    pub junior: i128,
+}
+
+/// `source`: 0 execution, 1 escrow sale, 2 adapter impairment.
+#[contractevent(topics = ["loss_realized"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LossRealized {
+    #[topic]
+    pub source: u32,
+    pub amount: i128,
+    pub junior_hit: i128,
+    pub senior_hit: i128,
+    pub uncovered: i128,
+}
+
+#[contractevent(topics = ["fees_claimed"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FeesClaimed {
+    #[topic]
+    pub to: Address,
+    pub amount: i128,
+}
+
+/// A tranche was wiped out; shares from epochs before `epoch` are void.
+#[contractevent(topics = ["tranche_reset"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TrancheReset {
+    #[topic]
+    pub tranche: u32,
+    pub epoch: u32,
+}

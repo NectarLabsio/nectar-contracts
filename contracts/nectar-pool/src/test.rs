@@ -29,6 +29,11 @@ fn cfg(env: &Env, usdc: &Address, guardian: &Address) -> Config {
         cooldown_secs: 3_600,
         min_coverage_bps: 1_000,
         min_junior_ratio_bps: 1_000,
+        fee_base_bps: 0,
+        fee_premium_bps: 1_500,
+        fee_discount_bps: 1_000,
+        keeper_bps: 1_000,
+        junior_weight: 3,
     }
 }
 
@@ -353,4 +358,251 @@ fn events_emitted() {
         .events()
         .len();
     assert_eq!(n, 1);
+}
+
+// ------------------------------------------------------------------ income, losses, moving share price
+
+impl T<'_> {
+    /// Invariant: the pool's cash always covers both tranche ledgers plus accrued fees
+    /// (no adapter yet, so cash is the only asset).
+    fn assert_solvent(&self) {
+        let cash = self.usdc.balance(&self.pool.address);
+        let owed =
+            self.pool.total_assets() + self.pool.junior_total_assets() + self.pool.fees_accrued();
+        assert!(cash >= owed, "cash {cash} < owed {owed}");
+    }
+    /// Simulate income arriving as cash (e.g. a premium or liquidation profit) and credit it.
+    fn income(&self, kind: IncomeKind, gross: i128) -> Split {
+        self.usdc_admin.mint(&self.pool.address, &gross);
+        self.env.as_contract(&self.pool.address, || {
+            crate::income::apply_income(&self.env, kind, gross).unwrap()
+        })
+    }
+    /// Simulate a realized loss: cash leaves the pool and the shortfall is written down.
+    fn loss(&self, amount: i128) -> LossSplit {
+        let sink = Address::generate(&self.env);
+        self.env.as_contract(&self.pool.address, || {
+            self.usdc.transfer(&self.pool.address, &sink, &amount);
+            crate::income::apply_loss(&self.env, 0, amount).unwrap()
+        })
+    }
+}
+
+#[test]
+fn boost_raises_senior_price_and_rounding_favours_pool() {
+    let t = setup();
+    t.seed_junior(5_000);
+    let a = t.user(1_000);
+    let b = t.user(1_000);
+    t.pool.deposit(&a, &(1_000 * USDC));
+    let funder = t.user(1_000);
+    // Odd amount so the price is no longer a clean ratio.
+    t.pool.add_profit(&funder, &3_333_333_333);
+    assert_eq!(t.pool.total_assets(), 1_000 * USDC + 3_333_333_333);
+    assert_eq!(
+        t.pool.junior_total_assets(),
+        5_000 * USDC,
+        "boost is senior only"
+    );
+    assert_eq!(t.pool.fees_accrued(), 0, "boost is fee free");
+
+    // B deposits at the higher price: fewer shares, floored.
+    let deposit = 777 * USDC + 1;
+    let preview = t.pool.preview_deposit(&deposit);
+    let b_shares = t.pool.deposit(&b, &deposit);
+    assert_eq!(b_shares, preview);
+    assert!(
+        b_shares < deposit,
+        "price above 1 → fewer shares than assets"
+    );
+    t.assert_solvent();
+
+    t.wait(3_600);
+    // B can never get back more than deposited (no new income since).
+    let b_back = t.pool.redeem(&b, &b_shares);
+    assert!(b_back <= deposit, "b_back {b_back} > deposit {deposit}");
+    assert!(
+        deposit - b_back <= 2,
+        "consistent entry/exit: B loses only rounding, got {}",
+        deposit - b_back
+    );
+    // A captures the whole boost, minus at most rounding dust.
+    let a_back = t.pool.redeem(&a, &t.pool.balance(&a));
+    assert!(a_back <= 1_000 * USDC + 3_333_333_333);
+    // The virtual shares absorb at most offset·(p−1) of the gain (here ~0.033 USDC): dust, documented in math.rs.
+    let dust = 1_000 * USDC + 3_333_333_333 - a_back;
+    assert!(dust <= crate::math::VIRTUAL_OFFSET, "dust {dust}");
+    t.assert_solvent();
+}
+
+#[test]
+fn mint_and_withdraw_round_up_at_non_unit_price() {
+    let t = setup();
+    t.seed_junior(5_000);
+    let a = t.user(1_000);
+    t.pool.deposit(&a, &(1_000 * USDC));
+    let funder = t.user(10);
+    t.pool.add_profit(&funder, &(3 * USDC + 7)); // price ≈ 1.003
+    let b = t.user(1_000);
+    let before = t.usdc.balance(&b);
+    let shares = 1_000_003;
+    let cost = t.pool.mint(&b, &shares);
+    let floor_value = t.pool.convert_to_assets(&shares);
+    assert!(
+        cost > floor_value,
+        "mint pays the rounded-up price ({cost} vs {floor_value})"
+    );
+    t.wait(3_600);
+    // Withdrawing exactly what the shares are worth (floor) burns at most the shares held.
+    let worth = t.pool.convert_to_assets(&t.pool.balance(&b));
+    let burned = t.pool.withdraw(&b, &worth);
+    assert!(burned <= shares);
+    assert!(t.usdc.balance(&b) <= before, "round trip never profits");
+    t.assert_solvent();
+}
+
+#[test]
+fn premium_waterfall_weights_junior_and_accrues_fee() {
+    let t = setup();
+    t.seed_junior(1_000);
+    let s = t.user(9_000);
+    t.pool.deposit(&s, &(9_000 * USDC));
+    let sp = t.income(IncomeKind::Premium, 1_000 * USDC);
+    // fee 15% = 150; net 850; junior weight 3·1000 / (9000 + 3000) = 25% → 212.5 → 212.5 USDC floored in stroops.
+    assert_eq!(sp.fee, 150 * USDC);
+    assert_eq!(sp.junior, 2_125_000_000);
+    assert_eq!(sp.senior, 6_375_000_000);
+    assert_eq!(t.pool.fees_accrued(), 150 * USDC);
+    assert_eq!(t.pool.junior_total_assets(), 1_000 * USDC + sp.junior);
+    t.assert_solvent();
+
+    // Fee claim is admin-only and moves exactly the accrued amount.
+    let treasury = Address::generate(&t.env);
+    assert_eq!(t.pool.claim_fees(&treasury), 150 * USDC);
+    assert_eq!(t.env.auths()[0].0, t.pool.config().admin);
+    assert_eq!(t.usdc.balance(&treasury), 150 * USDC);
+    assert_eq!(
+        t.pool.try_claim_fees(&treasury),
+        Err(Ok(Error::NothingToClaim))
+    );
+    t.assert_solvent();
+}
+
+#[test]
+fn discount_income_returns_keeper_share() {
+    let t = setup();
+    t.seed_junior(1_000);
+    let sp = t.income(IncomeKind::Discount, 100 * USDC);
+    assert_eq!(sp.keeper, 10 * USDC);
+    assert_eq!(sp.fee, 10 * USDC);
+    assert_eq!(sp.junior, 80 * USDC, "junior-only pool takes all net");
+    // Keeper share is not credited to any ledger: the caller (execute, #4) pays it out.
+    let cash = t.usdc.balance(&t.pool.address);
+    assert_eq!(
+        cash - t.pool.junior_total_assets() - t.pool.fees_accrued(),
+        10 * USDC
+    );
+}
+
+#[test]
+fn losses_hit_junior_first_then_senior() {
+    let t = setup();
+    let j = t.seed_junior(1_000);
+    let s = t.user(5_000);
+    t.pool.deposit(&s, &(5_000 * USDC));
+    let ls = t.loss(300 * USDC);
+    assert_eq!((ls.junior_hit, ls.senior_hit), (300 * USDC, 0));
+    assert_eq!(t.pool.total_assets(), 5_000 * USDC, "senior untouched");
+    // Junior share price fell 30%: redeeming all junior shares would now be worth 700.
+    assert_eq!(
+        t.pool.junior_convert_to_assets(&t.pool.junior_balance(&j)),
+        700 * USDC
+    );
+    t.assert_solvent();
+
+    let ls2 = t.loss(1_000 * USDC);
+    assert_eq!((ls2.junior_hit, ls2.senior_hit), (700 * USDC, 300 * USDC));
+    assert_eq!(t.pool.junior_total_assets(), 0);
+    assert_eq!(t.pool.total_assets(), 4_700 * USDC);
+    t.assert_solvent();
+
+    // Senior holder exits at the impaired price, never more.
+    t.wait(3_600);
+    let back = t.pool.redeem(&s, &t.pool.balance(&s));
+    assert!(back <= 4_700 * USDC && 4_700 * USDC - back <= 1);
+    // The wiped-out junior epoch was voided: the old holder has no shares left to redeem.
+    assert_eq!(t.pool.junior_balance(&j), 0);
+    assert_eq!(t.pool.position(&Tranche::Junior, &j).epoch, 1);
+    assert_eq!(t.pool.junior_total_supply(), 0);
+    assert_eq!(
+        t.pool.try_junior_redeem(&j, &1),
+        Err(Ok(Error::InsufficientShares))
+    );
+    t.assert_solvent();
+}
+
+#[test]
+fn new_junior_after_wipeout_is_not_diluted_by_dead_shares() {
+    let t = setup();
+    let old = t.seed_junior(1_000);
+    t.loss(1_000 * USDC);
+    let fresh = t.user(500);
+    let sh = t.pool.junior_deposit(&fresh, &(500 * USDC));
+    t.wait(3_600);
+    let back = t.pool.junior_redeem(&fresh, &sh);
+    assert!(
+        500 * USDC - back <= 1,
+        "fresh junior recovers its deposit, got {back}"
+    );
+    assert!(
+        t.pool
+            .junior_convert_to_assets(&t.pool.junior_balance(&old))
+            <= 1
+    );
+    t.assert_solvent();
+}
+
+#[test]
+fn add_profit_needs_senior_and_positive_amount() {
+    let t = setup();
+    let f = t.user(10);
+    assert_eq!(
+        t.pool.try_add_profit(&f, &USDC),
+        Err(Ok(Error::NoSeniorDepositors))
+    );
+    t.seed_junior(100);
+    let s = t.user(10);
+    t.pool.deposit(&s, &(10 * USDC));
+    assert_eq!(t.pool.try_add_profit(&f, &0), Err(Ok(Error::InvalidAmount)));
+    // Allowed while paused: it only adds value.
+    t.pool.set_paused(&true);
+    t.pool.add_profit(&f, &USDC);
+}
+
+#[test]
+fn income_into_empty_pool_goes_to_protocol() {
+    let t = setup();
+    let sp = t.income(IncomeKind::Premium, 50 * USDC);
+    assert_eq!(sp.fee, 50 * USDC);
+    assert_eq!(t.pool.fees_accrued(), 50 * USDC);
+    t.assert_solvent();
+}
+
+#[test]
+fn fee_config_ceilings_enforced() {
+    let env = Env::default();
+    let sac = env.register_stellar_asset_contract_v2(Address::generate(&env));
+    for bad in 0..4 {
+        let mut c = cfg(&env, &sac.address(), &Address::generate(&env));
+        match bad {
+            0 => c.fee_premium_bps = 2_501,
+            1 => c.fee_discount_bps = 2_001,
+            2 => c.keeper_bps = 2_501,
+            _ => c.junior_weight = 6,
+        }
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            env.register(NectarPool, (c,));
+        }));
+        assert!(r.is_err(), "case {bad} accepted");
+    }
 }

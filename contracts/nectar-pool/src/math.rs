@@ -8,6 +8,13 @@
 //! makes first-depositor inflation attacks uneconomic. NectarPool also tracks
 //! assets in internal ledgers rather than the token balance, so direct token
 //! donations do not move the share price at all.
+//!
+//! Below a price of 1 the offset formula alone would let real holders' combined claim
+//! exceed `A` (by < offset). So the exit side (redeem/withdraw) takes the pool-favourable
+//! result of the offset formula and the exact pro-rata formula (`sh·A/S`, `x·S/A`,
+//! defined when `A > 0 && S > 0`). Real claims therefore never exceed `A` (solvency).
+//! Entry (deposit/mint) stays on the offset model, so no round trip can profit. Above a
+//! price of 1 the virtual shares absorb at most `offset·(p−1)` units per tranche: dust.
 
 use crate::errors::Error;
 
@@ -68,6 +75,44 @@ pub fn to_assets(
         .checked_add(VIRTUAL_OFFSET)
         .ok_or(Error::MathOverflow)?;
     mul_div(shares, a, s, r)
+}
+
+fn pro_rata_defined(a: i128, s: i128) -> bool {
+    a > 0 && s > 0
+}
+
+/// Shares minted for a deposit of `x` assets: offset formula, floored.
+/// Entry stays on the offset model so deposit→redeem is a consistent round trip.
+pub fn shares_for_deposit(x: i128, a: i128, s: i128) -> Result<i128, Error> {
+    to_shares(x, a, s, Rounding::Floor)
+}
+
+/// Assets charged to mint `sh` shares: offset formula, rounded up.
+pub fn assets_for_mint(sh: i128, a: i128, s: i128) -> Result<i128, Error> {
+    to_assets(sh, a, s, Rounding::Ceil)
+}
+
+/// Assets paid for redeeming `sh` shares: min(offset, pro-rata), floored. Also used for valuation.
+pub fn assets_for_redeem(sh: i128, a: i128, s: i128) -> Result<i128, Error> {
+    let v = to_assets(sh, a, s, Rounding::Floor)?;
+    if pro_rata_defined(a, s) {
+        Ok(v.min(mul_div(sh, a, s, Rounding::Floor)?))
+    } else if s > 0 {
+        // A == 0 with shares outstanding: the shares are worth nothing (normally epoch-reset away).
+        Ok(0)
+    } else {
+        Ok(v)
+    }
+}
+
+/// Shares burned to withdraw exactly `x` assets: max(offset, pro-rata), rounded up.
+pub fn shares_for_withdraw(x: i128, a: i128, s: i128) -> Result<i128, Error> {
+    let v = to_shares(x, a, s, Rounding::Ceil)?;
+    if pro_rata_defined(a, s) {
+        Ok(v.max(mul_div(x, s, a, Rounding::Ceil)?))
+    } else {
+        Ok(v)
+    }
 }
 
 /// `value * bps / 10_000`, rounded up. Used for minimum-requirement checks, so
@@ -139,6 +184,56 @@ mod tests {
                 if y > 0 {
                     let burn = to_shares(y, a, s, Rounding::Ceil).unwrap();
                     assert!(to_assets(burn, a, s, Rounding::Floor).unwrap() >= y || s == 0);
+                }
+            }
+        }
+    }
+
+    /// Holders' combined claim never exceeds the ledger, at any price, and no
+    /// deposit→redeem or mint→redeem round trip profits.
+    #[test]
+    fn user_conversions_are_solvent_and_non_profitable() {
+        const U: i128 = 10_000_000;
+        let states: [(i128, i128); 9] = [
+            (0, 0),
+            (1, 1),
+            (1_000 * U, 1_000 * U),
+            (1_337 * U, 1_000 * U),
+            (700 * U, 1_000 * U),
+            (1, 1_000 * U),
+            (50_000 * U, 3),
+            (7_000_000_001, 9_999_999_999),
+            (123, 456_789),
+        ];
+        let amounts: [i128; 7] = [
+            1,
+            2,
+            7,
+            999_999,
+            1_000_001,
+            12_345 * U + 6_789_012,
+            50_000 * U,
+        ];
+        for (a, s) in states {
+            // Solvency: all outstanding shares redeem for at most A.
+            assert!(assets_for_redeem(s, a, s).unwrap() <= a, "state ({a},{s})");
+            for x in amounts {
+                let sh = shares_for_deposit(x, a, s).unwrap();
+                if sh > 0 {
+                    let back = assets_for_redeem(sh, a + x, s + sh).unwrap();
+                    assert!(back <= x, "deposit ({a},{s}) x={x} back={back}");
+                    assert!(assets_for_redeem(s + sh, a + x, s + sh).unwrap() <= a + x);
+                }
+                let cost = assets_for_mint(x, a, s).unwrap();
+                let back = assets_for_redeem(x, a + cost, s + x).unwrap();
+                assert!(back <= cost, "mint ({a},{s}) x={x} cost={cost} back={back}");
+                // Withdrawing the floor value of a holding never burns more than the holding.
+                if s > 0 && a > 0 {
+                    let hold = x.min(s);
+                    let worth = assets_for_redeem(hold, a, s).unwrap();
+                    if worth > 0 {
+                        assert!(shares_for_withdraw(worth, a, s).unwrap() <= hold);
+                    }
                 }
             }
         }

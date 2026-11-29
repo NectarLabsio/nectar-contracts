@@ -14,6 +14,14 @@ pub const MAX_BPS: u32 = 10_000;
 /// Hard ceiling for the post-deposit cooldown (spec §7: every cap has an immutable ceiling).
 pub const MAX_COOLDOWN_SECS: u64 = 7 * DAY_SECS;
 
+// Immutable fee ceilings (spec §4.3). Governance can tune fees only below these.
+pub const MAX_FEE_BASE_BPS: u32 = 1_000;
+pub const MAX_FEE_PREMIUM_BPS: u32 = 2_500;
+pub const MAX_FEE_DISCOUNT_BPS: u32 = 2_000;
+pub const MAX_KEEPER_BPS: u32 = 2_500;
+pub const MIN_JUNIOR_WEIGHT: u32 = 1;
+pub const MAX_JUNIOR_WEIGHT: u32 = 5;
+
 #[contracttype]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
@@ -40,6 +48,16 @@ pub struct Config {
     pub cooldown_secs: u64,
     pub min_coverage_bps: u32,
     pub min_junior_ratio_bps: u32,
+    /// Protocol fee on base yield (adapter growth). Default 0, ceiling 10%.
+    pub fee_base_bps: u32,
+    /// Protocol fee on commitment premiums. Default 15%, ceiling 25%.
+    pub fee_premium_bps: u32,
+    /// Protocol fee on realized liquidation discount. Default 10%, ceiling 20%.
+    pub fee_discount_bps: u32,
+    /// Operator (keeper) share of realized liquidation discount. Default 10%, ceiling 25%.
+    pub keeper_bps: u32,
+    /// Junior weight per dollar for premiums and discounts (`w_j`). Default 3, range 1–5.
+    pub junior_weight: u32,
 }
 
 impl Config {
@@ -50,6 +68,13 @@ impl Config {
             || self.cooldown_secs > MAX_COOLDOWN_SECS
             || self.min_coverage_bps > MAX_BPS
             || self.min_junior_ratio_bps > MAX_BPS
+            || self.fee_base_bps > MAX_FEE_BASE_BPS
+            || self.fee_premium_bps > MAX_FEE_PREMIUM_BPS
+            || self.fee_discount_bps > MAX_FEE_DISCOUNT_BPS
+            || self.keeper_bps > MAX_KEEPER_BPS
+            || self.fee_discount_bps + self.keeper_bps > MAX_BPS
+            || self.junior_weight < MIN_JUNIOR_WEIGHT
+            || self.junior_weight > MAX_JUNIOR_WEIGHT
         {
             return Err(Error::InvalidConfig);
         }
@@ -63,11 +88,16 @@ impl Config {
 pub struct TrancheState {
     pub assets: i128,
     pub shares: i128,
+    /// Bumped when the tranche is wiped out (`assets == 0` with shares outstanding).
+    /// Positions from an older epoch hold zero shares, so new depositors aren't diluted.
+    pub epoch: u32,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Position {
+    /// Tranche epoch these shares belong to (see `TrancheState::epoch`).
+    pub epoch: u32,
     pub shares: i128,
     /// Ledger timestamp of the last deposit into this tranche (cooldown anchor).
     pub last_deposit: u64,
@@ -84,6 +114,8 @@ pub enum Key {
     Paused,
     /// Sum of active commitment-line notional (written by the commitment book, #4).
     CommittedTotal,
+    /// Protocol fees accrued and not yet claimed (cash the pool holds outside tranche ledgers).
+    FeesAccrued,
     Position(Tranche, Address),
 }
 
@@ -108,8 +140,19 @@ pub fn tranche(env: &Env, t: Tranche) -> TrancheState {
         .unwrap_or_default()
 }
 
+/// Persist a tranche. If it has been wiped out, void the remaining shares by starting a new epoch.
 pub fn set_tranche(env: &Env, t: Tranche, s: &TrancheState) {
-    env.storage().instance().set(&Key::Tranche(t), s);
+    let mut s = s.clone();
+    if s.assets == 0 && s.shares > 0 {
+        s.shares = 0;
+        s.epoch = s.epoch.saturating_add(1);
+        crate::events::TrancheReset {
+            tranche: t as u32,
+            epoch: s.epoch,
+        }
+        .publish(env);
+    }
+    env.storage().instance().set(&Key::Tranche(t), &s);
 }
 
 pub fn paused(env: &Env) -> bool {
@@ -127,6 +170,14 @@ pub fn committed_total(env: &Env) -> i128 {
         .unwrap_or(0)
 }
 
+pub fn fees_accrued(env: &Env) -> i128 {
+    env.storage().instance().get(&Key::FeesAccrued).unwrap_or(0)
+}
+
+pub fn set_fees_accrued(env: &Env, v: i128) {
+    env.storage().instance().set(&Key::FeesAccrued, &v);
+}
+
 pub fn position(env: &Env, t: Tranche, owner: &Address) -> Position {
     let key = Key::Position(t, owner.clone());
     let p: Option<Position> = env.storage().persistent().get(&key);
@@ -135,7 +186,20 @@ pub fn position(env: &Env, t: Tranche, owner: &Address) -> Position {
             .persistent()
             .extend_ttl(&key, POSITION_THRESHOLD, POSITION_BUMP);
     }
-    p.unwrap_or_default()
+    let epoch = tranche(env, t).epoch;
+    match p {
+        Some(p) if p.epoch == epoch => p,
+        // Shares from a wiped-out epoch are void. Cooldown and limit windows carry over.
+        Some(p) => Position {
+            epoch,
+            shares: 0,
+            ..p
+        },
+        None => Position {
+            epoch,
+            ..Position::default()
+        },
+    }
 }
 
 pub fn set_position(env: &Env, t: Tranche, owner: &Address, p: &Position) {
