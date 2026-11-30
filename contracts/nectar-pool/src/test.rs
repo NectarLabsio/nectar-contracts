@@ -1729,3 +1729,251 @@ fn supply_blocked_while_paused_but_recall_is_not() {
     assert_eq!(t.pool.try_supply_to_adapter(&USDC), Err(Ok(Error::Paused)));
     assert_eq!(t.pool.recall_from_adapter(&t.guardian, &USDC), USDC);
 }
+
+// ------------------------------------------------------------------ stateful fuzz (docs/INVARIANTS.md)
+
+/// Deterministic xorshift64* so failures reproduce from the printed seed.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n.max(1)
+    }
+    fn amount(&mut self, max_usdc: i128) -> i128 {
+        // Mix of dust, round and large amounts.
+        match self.below(4) {
+            0 => 1 + self.below(1_000) as i128,
+            1 => (1 + self.below(max_usdc as u64) as i128) * USDC,
+            _ => 1 + self.below((max_usdc * USDC) as u64) as i128,
+        }
+    }
+}
+
+fn check_invariants(t: &T, seniors: &[Address], juniors: &[Address], adapter: &Address, ctx: &str) {
+    let cash = t.usdc.balance(&t.pool.address);
+    let (principal, yield_cash) = t.pool.adapter_position();
+    let owed = t.pool.obligations();
+    // INV-1 solvency: cash + adapter principal ≥ everything owed.
+    assert!(
+        cash + principal >= owed,
+        "{ctx}: INV-1 cash {cash} + principal {principal} < owed {owed}"
+    );
+    // INV-2 unbooked adapter yield is held in cash.
+    assert!(
+        cash >= yield_cash,
+        "{ctx}: INV-2 yield cash {yield_cash} not in cash {cash}"
+    );
+    for (tranche, users, supply, assets) in [
+        (
+            "senior",
+            seniors,
+            t.pool.total_supply(),
+            t.pool.total_assets(),
+        ),
+        (
+            "junior",
+            juniors,
+            t.pool.junior_total_supply(),
+            t.pool.junior_total_assets(),
+        ),
+    ] {
+        // INV-3 non-negative ledgers.
+        assert!(
+            supply >= 0 && assets >= 0,
+            "{ctx}: INV-3 {tranche} supply {supply} assets {assets}"
+        );
+        let bal = |u: &Address| {
+            if tranche == "senior" {
+                t.pool.balance(u)
+            } else {
+                t.pool.junior_balance(u)
+            }
+        };
+        // INV-4 share conservation: holders' shares sum to tranche supply.
+        let sum: i128 = users.iter().map(bal).sum();
+        assert_eq!(sum, supply, "{ctx}: INV-4 {tranche} shares");
+        // INV-5 claims ≤ assets: everyone redeeming at once is covered.
+        let claims: i128 = users
+            .iter()
+            .map(|u| {
+                let s = bal(u);
+                if s == 0 {
+                    0
+                } else if tranche == "senior" {
+                    t.pool.preview_redeem(&s)
+                } else {
+                    t.pool.junior_convert_to_assets(&s)
+                }
+            })
+            .sum();
+        assert!(
+            claims <= assets,
+            "{ctx}: INV-5 {tranche} claims {claims} > assets {assets}"
+        );
+    }
+    // INV-6 the (honest) adapter holds at least the principal it owes.
+    assert!(
+        t.usdc.balance(adapter) >= principal,
+        "{ctx}: INV-6 adapter short"
+    );
+    assert!(
+        t.pool.fees_accrued() >= 0 && t.pool.prepaid_total() >= 0,
+        "{ctx}: INV-3 buckets"
+    );
+}
+
+fn fuzz_run(seed: u64, steps: usize) {
+    let t = setup();
+    t.env.cost_estimate().budget().reset_unlimited();
+    let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let seniors: std::vec::Vec<Address> = (0..3).map(|_| t.user(1_000_000)).collect();
+    let juniors: std::vec::Vec<Address> = (0..3).map(|_| t.user(1_000_000)).collect();
+    let adapter = t.with_adapter(0, 0);
+    for step in 0..steps {
+        let op = r.below(11);
+        let s = &seniors[r.below(3) as usize];
+        let j = &juniors[r.below(3) as usize];
+        match op {
+            0 => {
+                let _ = t.pool.try_deposit(s, &r.amount(12_000));
+            }
+            1 => {
+                let b = t.pool.balance(s);
+                if b > 0 {
+                    let _ = t.pool.try_redeem(s, &(1 + r.below(b as u64) as i128));
+                }
+            }
+            2 => {
+                let _ = t.pool.try_junior_deposit(j, &r.amount(8_000));
+            }
+            3 => {
+                let b = t.pool.junior_balance(j);
+                if b > 0 {
+                    let _ = t
+                        .pool
+                        .try_junior_redeem(j, &(1 + r.below(b as u64) as i128));
+                }
+            }
+            4 => {
+                let k = [IncomeKind::Base, IncomeKind::Premium, IncomeKind::Discount]
+                    [r.below(3) as usize];
+                if t.pool.total_assets() + t.pool.junior_total_assets() > 0 {
+                    t.income(k, r.amount(500));
+                }
+            }
+            5 => {
+                // Realized loss up to 30% of tranche assets, paid out of cash.
+                let book = t.pool.total_assets() + t.pool.junior_total_assets();
+                let cash = t.usdc.balance(&t.pool.address)
+                    - t.pool.fees_accrued()
+                    - t.pool.adapter_position().1;
+                let cap = (book * 3 / 10).min(cash);
+                if cap > 0 {
+                    t.loss(1 + r.below(cap as u64) as i128);
+                }
+            }
+            6 => t.wait(r.below(7_200)),
+            7 => {
+                let _ = t.pool.try_supply_to_adapter(&r.amount(10_000));
+            }
+            8 => {
+                t.usdc_admin.mint(&adapter, &r.amount(50));
+                t.pool.harvest();
+            }
+            9 => {
+                let _ = t
+                    .pool
+                    .try_recall_from_adapter(&t.guardian, &r.amount(10_000));
+            }
+            _ => {
+                let _ = t.pool.try_add_profit(s, &r.amount(100));
+            }
+        }
+        check_invariants(
+            &t,
+            &seniors,
+            &juniors,
+            &adapter,
+            &std::format!("seed {seed} step {step} op {op}"),
+        );
+    }
+    // Everyone can leave: after the cooldown, every holder redeems in full without error,
+    // and the pool is left owing nothing but fees (and dust from rounding).
+    t.wait(3_600);
+    let _ = t.pool.try_recall_from_adapter(&t.guardian, &i128::MAX);
+    t.pool.harvest();
+    for s in &seniors {
+        let b = t.pool.balance(s);
+        if b > 0 {
+            t.pool.redeem(s, &b);
+        }
+    }
+    for j in &juniors {
+        let b = t.pool.junior_balance(j);
+        if b > 0 {
+            if let Err(e) = t.pool.try_junior_redeem(j, &b) {
+                panic!(
+                    "seed {seed}: final junior exit failed {e:?}; senior assets {} shares {}, junior assets {} shares {}, committed {}",
+                    t.pool.total_assets(), t.pool.total_supply(),
+                    t.pool.junior_total_assets(), t.pool.junior_total_supply(), t.pool.committed_total()
+                );
+            }
+        }
+    }
+    check_invariants(
+        &t,
+        &seniors,
+        &juniors,
+        &adapter,
+        &std::format!("seed {seed} final"),
+    );
+    assert_eq!(
+        t.pool.total_supply() + t.pool.junior_total_supply(),
+        0,
+        "seed {seed}: all shares burned"
+    );
+}
+
+#[test]
+fn fuzz_stateful_invariants() {
+    let seeds: u64 = std::env::var("NECTAR_FUZZ_SEEDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(12);
+    let steps: usize = std::env::var("NECTAR_FUZZ_STEPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(120);
+    for seed in 0..seeds {
+        fuzz_run(seed, steps);
+    }
+}
+
+#[test]
+fn last_junior_can_exit_past_orphaned_senior_dust() {
+    // Regression for a liveness bug found by the stateful fuzz (seed 0): rounding left
+    // 128,749 units of senior assets with zero senior shares, and the junior ratio check then
+    // blocked the final junior exit forever.
+    let t = setup();
+    let j = t.seed_junior(5_000);
+    let s = t.user(1_000);
+    t.pool.deposit(&s, &(1_000 * USDC));
+    t.wait(3_600);
+    t.pool.redeem(&s, &t.pool.balance(&s));
+    // Put dust in the senior ledger with no owner (as rounding does over many operations).
+    t.env.as_contract(&t.pool.address, || {
+        let mut st = crate::storage::tranche(&t.env, Tranche::Senior);
+        st.assets += 128_749;
+        crate::storage::set_tranche(&t.env, Tranche::Senior, &st);
+    });
+    t.usdc_admin.mint(&t.pool.address, &128_749);
+    assert_eq!(t.pool.total_supply(), 0);
+    assert!(t.pool.total_assets() > 0);
+    t.pool.junior_redeem(&j, &t.pool.junior_balance(&j));
+    assert_eq!(t.pool.junior_total_supply(), 0);
+}

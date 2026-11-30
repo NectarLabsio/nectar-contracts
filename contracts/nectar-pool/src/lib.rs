@@ -23,6 +23,8 @@ mod oracle;
 mod storage;
 
 #[cfg(test)]
+mod props;
+#[cfg(test)]
 mod test;
 
 pub use adapter::{YieldAdapter, YieldAdapterClient};
@@ -177,7 +179,13 @@ fn exit(env: &Env, t: Tranche, owner: &Address, amt: Amount) -> Result<(i128, i1
     if t == Tranche::Junior {
         let senior = storage::tranche(env, Tranche::Senior);
         let need_cov = bps_ceil(storage::committed_total(env), cfg.min_coverage_bps)?;
-        let need_ratio = bps_ceil(senior.assets, cfg.min_junior_ratio_bps)?;
+        // Rounding dust left in the senior ledger after every senior has exited has no owner
+        // and needs no junior cover; requiring it would stop the last junior from leaving.
+        let need_ratio = if senior.shares == 0 {
+            0
+        } else {
+            bps_ceil(senior.assets, cfg.min_junior_ratio_bps)?
+        };
         if ts.assets < need_cov || ts.assets < need_ratio {
             return Err(Error::JuniorCoverageBreached);
         }
