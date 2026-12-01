@@ -2,18 +2,18 @@
 
 The initial Audit Bank audit covers the five contracts that hold or move live funds at launch. Every other module stays at a cap of 0 until it has its own audit.
 
-The frozen commit and the optimized WASM hashes are recorded in `FREEZE-NOTE.md` at the `audit-freeze-v2` tag (#15). The counts below come from the current `main` and will be re-measured at the tag.
+The frozen commit and the optimized WASM hashes are recorded in `FREEZE-NOTE.md` at the `audit-freeze-v2` tag (#15). The counts below were measured at the freeze.
 
 ## 1. In scope
 
 | Contract | Source files | Functional LOC¹ | Why it's in scope |
 |---|---|---|---|
-| NectarPool | `contracts/nectar-pool/src/{lib,storage,math,income,adapter,lines,oracle,events,errors}.rs` | 1,863 | Holds all depositor funds: tranches, share math, waterfall, losses, commitment lines, `execute` settlement, circuit breaker, adapter accounting |
-| OperatorRegistry | `contracts/operator-registry/src/lib.rs` | 359 | Operator bonds (USDC), activation, telemetry |
-| Timelock | `contracts/timelock/src/lib.rs` | 212 | Admin of every contract: parameters, modules, lines, upgrades |
-| BlendSupplyAdapter | `contracts/blend-supply-adapter/src/{lib,blend}.rs` | 321 | Holds up to 50% of pool assets in Blend |
-| BlendLiquidationExecutor | `contracts/blend-liquidation-executor/src/{lib,ext}.rs` | 347 | Receives drawn USDC on every execution; depositor profit flows through it |
-| **Total** | | **3,102** | |
+| NectarPool | `contracts/nectar-pool/src/{lib,storage,math,income,adapter,lines,oracle,events,errors}.rs` | 1,909 | Holds all depositor funds: tranches, share math, waterfall, losses, commitment lines, `execute` settlement, circuit breaker, adapter accounting |
+| OperatorRegistry | `contracts/operator-registry/src/lib.rs` | 387 | Operator bonds (USDC), activation, telemetry |
+| Timelock | `contracts/timelock/src/lib.rs` | 210 | Admin of every contract: parameters, modules, lines, upgrades |
+| BlendSupplyAdapter | `contracts/blend-supply-adapter/src/{lib,blend}.rs` | 337 | Holds up to 50% of pool assets in Blend |
+| BlendLiquidationExecutor | `contracts/blend-liquidation-executor/src/{lib,ext}.rs` | 368 | Receives drawn USDC on every execution; depositor profit flows through it |
+| **Total** | | **3,211** | |
 
 ¹ Non-blank, non-comment Rust lines, excluding `test.rs`, `props.rs` and inline `#[cfg(test)]` modules.
 
@@ -93,4 +93,4 @@ cargo clippy --all-targets -- -D warnings
 | Scout output, each warning fixed or justified | `audit/SCOUT-TRIAGE.md`, `audit/scout/` | Done |
 | Coverage report | `audit/COVERAGE.md` (95.4% lines) | Done |
 | Testnet deployment and end-to-end transaction links | [TESTNET.md](./TESTNET.md), `deployments/testnet*.json` | Done |
-| Freeze tag, commit and WASM hashes | #15 | Pending |
+| Freeze tag, commit and WASM hashes | [FREEZE-NOTE.md](../FREEZE-NOTE.md), tag `audit-freeze-v2` | Done |

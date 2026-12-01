@@ -16,6 +16,10 @@ This repository is the audit scope (Stellar Audit Bank). The specification lives
 - [INVARIANTS.md](docs/INVARIANTS.md): invariants mapped to tests
 - [THREAT_MODEL.md](docs/THREAT_MODEL.md): STRIDE, scenario register, monitoring and response
 - [AUDIT-SCOPE.md](docs/AUDIT-SCOPE.md): scope, dependencies, v1 → v2 changes, readiness checklist
+- [TESTNET.md](docs/TESTNET.md): testnet deployment, end-to-end results and transaction links
+- [FREEZE-NOTE.md](FREEZE-NOTE.md): the audited commit and WASM hashes (tag `audit-freeze-v2`)
+- [audit/](audit): Scout triage and coverage report
+
 v1 contracts (tag `audit-freeze-v1`) are in [NectarLabsio/nectar](https://github.com/NectarLabsio/nectar).
 
 ## Build
