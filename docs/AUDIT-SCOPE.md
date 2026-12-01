@@ -88,7 +88,7 @@ cargo clippy --all-targets -- -D warnings
 | Monitoring and response plan | `docs/THREAT_MODEL.md` §4 | Done |
 | Self-identified issue list with remediation | `docs/THREAT_MODEL.md` §5 | Done |
 | v1 → v2 change summary | §6 above | Done |
-| Scout output, each warning fixed or justified | #13 | Pending |
-| Coverage report | #13 | Pending |
+| Scout output, each warning fixed or justified | `audit/SCOUT-TRIAGE.md`, `audit/scout/` | Done |
+| Coverage report | `audit/COVERAGE.md` (95.1% lines) | Done |
 | Testnet deployment and end-to-end transaction links | #14 | Pending |
 | Freeze tag, commit and WASM hashes | #15 | Pending |

@@ -170,20 +170,27 @@ fn min_out(
     };
     let cdec = token::TokenClient::new(env, collateral).decimals();
     let udec = token::TokenClient::new(env, &c.usdc).decimals();
-    // value = qty · price / 10^odec · 10^udec / 10^cdec
-    let num_exp = udec;
-    let den_exp = odec + cdec;
-    let mut v = qty.checked_mul(p.price).ok_or(Error::MathOverflow)?;
-    if num_exp >= den_exp {
-        v = v
-            .checked_mul(10_i128.pow(num_exp - den_exp))
+    // min_out = qty · price · 10^udec · (10_000 − slippage) / (10^odec · 10^cdec · 10_000)
+    // Multiply everything first and divide once at the end, so rounding loses at most one unit.
+    // Exponents use checked arithmetic: unusual token decimals fail with an error, not a panic.
+    let pow10 = |e: u32| 10_i128.checked_pow(e).ok_or(Error::MathOverflow);
+    let den_exp = odec.checked_add(cdec).ok_or(Error::MathOverflow)?;
+    let keep = (10_000 - r.max_slippage_bps) as i128; // max_slippage_bps ≤ 1_000 (validated)
+    let mut num = qty
+        .checked_mul(p.price)
+        .and_then(|v| v.checked_mul(keep))
+        .ok_or(Error::MathOverflow)?;
+    let mut den: i128 = 10_000;
+    if udec >= den_exp {
+        num = num
+            .checked_mul(pow10(udec - den_exp)?)
             .ok_or(Error::MathOverflow)?;
     } else {
-        v /= 10_i128.pow(den_exp - num_exp);
+        den = den
+            .checked_mul(pow10(den_exp - udec)?)
+            .ok_or(Error::MathOverflow)?;
     }
-    v.checked_mul((10_000 - r.max_slippage_bps) as i128)
-        .map(|x| x / 10_000)
-        .ok_or(Error::MathOverflow)
+    Ok(num / den)
 }
 
 #[contractimpl]

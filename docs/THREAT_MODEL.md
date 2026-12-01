@@ -318,3 +318,4 @@ Likelihood scale: **Low** (needs a key compromise or a bug in an audited depende
 | 7 | USDC sent directly to the pool is not booked; it stays as surplus cash | Informational | By design (it can't move the share price) |
 | 8 | Reflector timestamps in the future count as fresh | Informational | Reflector rounds to its resolution; deviation check still applies |
 | 9 | Admin can set an adapter or executor; a malicious module is bounded but not impossible | Design limitation | 48h Timelock; balance checks; adapter cap; `per_exec_cap` |
+| 10 | Executor `min_out` divided before multiplying and used an unchecked `10^x` (Scout) | Low | Fixed in #13: multiply first, single division, checked exponents |
