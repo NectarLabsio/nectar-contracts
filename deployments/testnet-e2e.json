@@ -1,0 +1,197 @@
+{
+  "steps": {
+    "lender_supply": "3e79c05fe41cd1ae0f38d7d247b285a5504da737643d5f7d58141da4fc03ca5a",
+    "adapter_supply": {
+      "tx": "87cf0445f112072f53dbc70c7e55ac30df4c33cbd2658a85213dca6ce1f986fc",
+      "principal": {
+        "value": "100000000000"
+      }
+    },
+    "operator_register": "316e405d3b3cf1d9f4c19684127f1b9891f51825661e4a1bf725c798d8123a6d",
+    "borrower_position": "0756c51ee4c09ed5a7aaafd901dad5663706d00826d78f4304d921f8b522e979",
+    "auction": {
+      "tx": "f70fbc5fd95251d3f6f94a81a1d21f1e50d84b1e3412cddf8781d4952f661b7e",
+      "pct": 81,
+      "block": 6019401
+    },
+    "breaker_healthy_cannot_trip": {
+      "refreshed_at": 1796120668532
+    },
+    "breaker_stale": {
+      "trip": "8ee00284cff3f5b9c50ea5097cb8bf9218d15f01a599ad005823628027c32276",
+      "clear": "bc3e716d5e7f5abf3f5a6ebeeeb77bd508bac655df1db3a12f6941d3f7ccadcf"
+    },
+    "breaker_deviation": {
+      "trip": "2366e83c14bb6b366f87d823a1c6bb1eac115db2fa858ef3524bde16e419bd1c",
+      "clear": "1c8cbbe4ac839f37fac4b75623563409fd2b5f3d38080b3300f97c320eba9960"
+    },
+    "liquidation": {
+      "tx": "8554ad6383e54852b54f47649c249adb6d738932a17207dee97f2f1a9a800e7a",
+      "pct": 81,
+      "bid": "4779000000",
+      "lot": "64715634000",
+      "repay": "4874580000",
+      "profit": "1419262462",
+      "keeper": "141926246",
+      "senior": "648805698",
+      "junior": "486604272",
+      "fee": "141926246"
+    },
+    "solvency": {
+      "cash": "151277336216",
+      "principal": "100000000000",
+      "obligations": "251277336216"
+    },
+    "governance": {
+      "queue": "41c6590f6cd08a09d1ad5dd25f097e31dac8fa42cd870a9afd0ae75a40a04203",
+      "op_id": "1",
+      "eta": "1796294601",
+      "cancel": "f27d32afd498ad81792b26164302edd86c3e1723ea6fdfb9be8c3da96e0ccf93"
+    },
+    "withdraw_while_tripped": {
+      "trip": "e8589e4108d4049d7c905790597d61cb5daeb6f96ec5a2903ef2acd73e2512e7",
+      "withdraw": "742551a7d53b14633a2eed9a411653d2aee6fa5cd5b902bd20aef6cb775e6209",
+      "clear": "7538b3d0a5f23ce9f3a444a426097fc7bdcee64c6f998bd9b68b34999481d741"
+    }
+  },
+  "checks": [
+    {
+      "name": "healthy feeds: trip_deviation and trip_stale refused",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "stale price: anyone can trip",
+      "ok": true,
+      "detail": "8ee00284cff3f5b9c50ea5097cb8bf9218d15f01a599ad005823628027c32276"
+    },
+    {
+      "name": "clear refused while still stale",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "non-guardian cannot clear",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "guardian 2-of-3 clears once healthy",
+      "ok": true,
+      "detail": "bc3e716d5e7f5abf3f5a6ebeeeb77bd508bac655df1db3a12f6941d3f7ccadcf"
+    },
+    {
+      "name": "feed deviation 11% > 5%: anyone can trip",
+      "ok": true,
+      "detail": "2366e83c14bb6b366f87d823a1c6bb1eac115db2fa858ef3524bde16e419bd1c"
+    },
+    {
+      "name": "execute refused while tripped (CollateralPaused = 18)",
+      "ok": true,
+      "detail": "HostError: Error(Contract, #18)"
+    },
+    {
+      "name": "guardian clears after feeds agree",
+      "ok": true,
+      "detail": "1c8cbbe4ac839f37fac4b75623563409fd2b5f3d38080b3300f97c320eba9960"
+    },
+    {
+      "name": "execute returned a profit",
+      "ok": true,
+      "detail": "1419262462 base units"
+    },
+    {
+      "name": "keeper share paid to the operator",
+      "ok": true,
+      "detail": "141926246"
+    },
+    {
+      "name": "pool cash = before + profit − keeper",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "executor holds no USDC",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "executor holds no XLM",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "waterfall: senior + junior + fee + keeper = profit",
+      "ok": true,
+      "detail": "648805698 + 486604272 + 141926246 + 141926246"
+    },
+    {
+      "name": "senior and junior both earned",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Blend debt shrank",
+      "ok": true,
+      "detail": "5900000000 → 1527215000"
+    },
+    {
+      "name": "executor kept no Blend position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "registry recorded the execution",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "solvency: cash + adapter principal ≥ obligations",
+      "ok": true,
+      "detail": "151277336216 + 100000000000 ≥ 251277336216"
+    },
+    {
+      "name": "deployer can no longer change the pool",
+      "ok": false,
+      "detail": ""
+    },
+    {
+      "name": "deployer can no longer change the pool (admin is the Timelock)",
+      "ok": true,
+      "detail": "nectar_pool.set_config: needs a separate auth signature ({\"address_v2\":{\"address\":\"CBFOI6O"
+    },
+    {
+      "name": "Timelock admin: 2 of 5 signatures rejected (tx_bad_auth)",
+      "ok": true,
+      "detail": "send failed: result tx_bad_auth (re-verified)"
+    },
+    {
+      "name": "3 of 5 queue set_config; eta ≈ now + 48h",
+      "ok": true,
+      "detail": "eta 1796294601"
+    },
+    {
+      "name": "queued change cannot execute before eta",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "adapter holds principal in Blend",
+      "ok": true,
+      "detail": "managed 100000001055"
+    },
+    {
+      "name": "operator is active",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "senior withdrawal succeeds while the breaker is tripped",
+      "ok": true,
+      "detail": "742551a7d53b14633a2eed9a411653d2aee6fa5cd5b902bd20aef6cb775e6209"
+    }
+  ],
+  "guardianSource": "GAOWXOCSY4LQYJGVOUZP32GSPLZVOLCW4P7IGMSZQULO2LNIJDDABUMR",
+  "devTrip": "2366e83c14bb6b366f87d823a1c6bb1eac115db2fa858ef3524bde16e419bd1c",
+  "finished": true
+}

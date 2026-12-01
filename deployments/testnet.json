@@ -1,0 +1,121 @@
+{
+  "network": "testnet",
+  "steps": {
+    "router_funded": "bb1aa5f52446d207067606e802c06e878529e1cd74bfd4411cf12e299e8a7991",
+    "router_rate": "1cc4070fa494a0cb82622364f4236fe702bd4e395f1a64126ac8da705c6f79ba",
+    "comet_init": "eb1aab55c50b089107d8ce007b459345c7c8b4f45ae7f472f010dedd7dee7945",
+    "comet_join": "1929d54b499eda483cd1426aca0c330c86e052f1c31ed6d0a02743758e8be5de",
+    "blnd_admin_to_emitter": "f5c975ee884531faaafb0bbdf7666b3183898ce503919926cf61e20cf6d01e2e",
+    "emitter_init": "2a6f22f107f216b7af450bc270134d3118deeb6de968e688ec75a935cfd36581",
+    "blend_pool": "CCOF7FHC7L7RCB2SAILUA4RINWHRXXKUA4DCWHI74Z43LUW5QXSP4BMC",
+    "reserve_0": "d45c0ca05b98b6753c5767f9af9e752bf5a63b00753cbeaf2e4bc52cf9c6cdcd",
+    "reserve_1": "9145fc15a4e0394a1ae964b7f3ddac96d132add2d186906a02568934ca770ca9",
+    "backstop_deposit": "7fcdda816a9fd6cc0fc5c1b998c4aca120addce3ef419465275cb41c35549c1b",
+    "blend_active": "be32970164c03b8ce3d1a6132fe6ea8fa97dc6d9d75dc6a17fd49780765ec4a7",
+    "wire_registry": "049522829ada6cf9d671ce7b1b7c56b2304684121858a40c55b2cd83320bef6a",
+    "wire_oracles": "9686d08ac7da0dedc9dd8d7119c1ba00bbe33dbb9c2c6b991375943689622d41",
+    "wire_collateral": "e8e0238e7f39fa75b9f0164ee607163426b9d5cee21908da0f61ada56bbed3df",
+    "wire_adapter": "3836e05818920f4248396a5ca037b98e8b0b07f1fc91fca59490144b46fae75f",
+    "wire_route": "9abac9f91e0da36014f301104f3d9dfc2e7e3c27e5c843402a167f97fb7688f1",
+    "seed_deposits": {
+      "junior": "3f97d19a20e589a4390c5fa5fe8a205f653275f5fe67f233aa600725a8ddb2a3",
+      "senior_1": "b5e1613de4646cd1c5c3b53db6fdc6be5dab372b7a50142cd06d747760385f70",
+      "senior_2": "f58cbebc7adfeff43d976945669a2a94471ee2fee46ac54f7fa76bc22fe5b2e1"
+    },
+    "house_line": {
+      "id": "1",
+      "tx": "05dbb70055e8f7931e532c8a2bd2ac1c5f845947ba5908500eaecedc7be87d7c"
+    },
+    "handoff_nectar_pool": "d886586e77274613695677bdae4fc922989858975910a157975f8faa8bbfbb0a",
+    "handoff_operator_registry": "ae3d73c357d947a6950982510cd97534217c4c084750adcedfe122c31b21a655",
+    "handoff_blend_supply_adapter": "3e7045eb329149fd8f32f06271331de5fe7ca45ee9a3e3cc924747b2b8ef5a02",
+    "handoff_blend_liquidation_executor": "ca662976606779d33060cf6838925478fa5ba3d98e8f8b43625eddf5027d2720"
+  },
+  "accounts": {
+    "deployer": "GC4AHXJR7UORTE42SAKBCQ2U6PLWICL2UWZN6AGVZPYTEIYFYYPKNYXD",
+    "admin_multisig": "GCP57EDYCCXOJFSIOYDFAQ53LFB7KUQJ2PCSAR5XEG5M3WD5OL3UKTAG",
+    "guardian_multisig": "GAOWXOCSY4LQYJGVOUZP32GSPLZVOLCW4P7IGMSZQULO2LNIJDDABUMR"
+  },
+  "assets": {
+    "usdc": "CDRSS7TQMBDAQR7COY73LAIQCGZWGCGBHZV5ASVNV7G32PRCDDTYEHKU",
+    "usdc_classic": "USDC:GC4AHXJR7UORTE42SAKBCQ2U6PLWICL2UWZN6AGVZPYTEIYFYYPKNYXD",
+    "blnd": "CCHXGOVSIBSPU4DHVGHVKBW2236PPLA3MLQSIK2ZPOWC2PBQELJT73IZ",
+    "xlm": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+  },
+  "testnet_mocks": {
+    "oracle_external": "CAYM4P6U3IJ56SOFOJLLZ6ZELHUPMKGYELARZPDH6OU362KQMQZDIENG",
+    "oracle_dex": "CBATBFJOTMF6GLMZ7WRMEFKZOKAV7JPWPIUCY7QTLDK2DTLNTKPXQ3EC",
+    "router": "CDM523ZVQTHM5FYLIMTFQHCBVTPQ2OGZKGR2B2MUD4H3HCHBEPD622XS"
+  },
+  "blend": {
+    "version": "v2.0.0 (vendored WASM, harness/blend/wasm)",
+    "emitter": "CDAS25V2BQSPU3Q6DBNXWF4BGCHPPE2HS3AFSMQT4Z2J5YTEKU54RQGY",
+    "comet": "CAEH53MWHXCGVWSYCKDDU6BK6AVQBZBPURZ5YZ3XHWX4K6XSIQFZ324H",
+    "backstop": "CACXCDSTO554BEUIQYMWZABU4VV2VRWM2TQCKCL4NS5XR5UTFCNLO7YH",
+    "pool_factory": "CDZB7427GEF5JSUWULECXRPO3QUPEDX6BH733C37JRLXZX6C47HGVDZ3",
+    "pool": "CCOF7FHC7L7RCB2SAILUA4RINWHRXXKUA4DCWHI74Z43LUW5QXSP4BMC",
+    "pool_wasm_hash": "a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e"
+  },
+  "passphrase": "Test SDF Network ; September 2015",
+  "nectar": {
+    "pool": "CDWWZE7LC77RFBTRAU3DIIAHTOHTC7R47LEGEVO4KMPSXEFBSRUT6XKK",
+    "operator_registry": "CB6U4TRNAMODI5NUP2ZMQNIMCA24VC2YT3ROI4ADYERI4QGWIC24U25L",
+    "timelock": "CBFOI6OV22UNN634NEYX75LLWM6AXRT5SG57G2EFTGDXL66NC26WHG3Y",
+    "blend_supply_adapter": "CB64W32LTLGB7OX66L4XZYQZITVWBJB6B5ZXEWE5PCMTMHGQXPEYG7K4",
+    "blend_liquidation_executor": "CBF2YYIA2RUDCCVL5FTQ5WNMMFRWV7A5UPFRDS7WIUCXYRELJ6O655LP"
+  },
+  "wasm_sha256": {
+    "nectar_pool": "51b9b60df53acba4413fa7487d36a1e4675100c48d4db8110ca11bac7800fccc",
+    "operator_registry": "30db892ffd12b4a69997b5424fc042611b22d48aab69d90f194eaf3b491ad6c8",
+    "timelock": "c4d3f328b335b22a47ae212140a5bdc0a8a24e561c13a04bcd303b0cf6b9c4ec",
+    "blend_supply_adapter": "11ed49d07cd7efa6f1d29456a02eb97071db7b1734dd0e877edf0c38613d5b13",
+    "blend_liquidation_executor": "aebde55d88b300c7fcc2b7ff25dcc22445f375d1c6f16b23510b9bbf232d3e9a",
+    "nectar_mock_oracle": "7bbeb82bbd62c7f4bbf8c03926b5ab40c8d5ffe56c6e1eb159893030fc1ae6f3",
+    "nectar_mock_router": "a4e7b0a6a9044412356f6115c819161df5cde89f2517e7e5ac37b72eac643ad3"
+  },
+  "parameters": {
+    "pool": {
+      "senior_cap": "500000000000",
+      "junior_cap": "10000000000000",
+      "senior_daily_limit": "100000000000",
+      "cooldown_secs": "3600",
+      "min_coverage_bps": 1000,
+      "min_junior_ratio_bps": 1000,
+      "fee_base_bps": 0,
+      "fee_premium_bps": 1500,
+      "fee_discount_bps": 1000,
+      "keeper_bps": 1000,
+      "junior_weight": 3,
+      "capacity_bps": 10000,
+      "premium_grace_secs": "86400",
+      "adapter_buffer_bps": 2000
+    },
+    "adapter": {
+      "cap": "250000000000",
+      "max_util_bps": 9500
+    },
+    "collateral_xlm": {
+      "cap": "250000000000",
+      "max_deviation_bps": 500,
+      "max_staleness_secs": 600
+    },
+    "route_xlm": {
+      "max_slippage_bps": 200,
+      "max_staleness_secs": 600
+    },
+    "registry": {
+      "min_bond": "10000000000",
+      "unbonding_secs": "604800"
+    },
+    "timelock": {
+      "standard_delay": "172800",
+      "upgrade_delay": "604800"
+    }
+  },
+  "roles": {
+    "nectar_admin": "Timelock (all four core contracts)",
+    "timelock_admin": "GCP57EDYCCXOJFSIOYDFAQ53LFB7KUQJ2PCSAR5XEG5M3WD5OL3UKTAG (3-of-5)",
+    "guardian": "GAOWXOCSY4LQYJGVOUZP32GSPLZVOLCW4P7IGMSZQULO2LNIJDDABUMR (2-of-3)",
+    "deployer": "no remaining power over Nectar; admin of the testnet stand-ins and the test Blend pool"
+  }
+}

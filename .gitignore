@@ -6,3 +6,4 @@ target/
 .stellar/
 *.log
 test_snapshots/
+node_modules/

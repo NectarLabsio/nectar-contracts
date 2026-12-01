@@ -1,0 +1,14 @@
+{
+  "name": "nectar-testnet-scripts",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "deploy": "node deploy.mjs",
+    "e2e": "node e2e.mjs"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "17.4.0"
+  }
+}

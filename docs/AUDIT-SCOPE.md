@@ -25,6 +25,7 @@ Specification: [SPEC.md](./SPEC.md). Invariants mapped to tests: [INVARIANTS.md]
 |---|---|
 | `harness/blend` | Test-only crate. It vendors Blend's official v2.0.0 WASM to run integration tests |
 | Test files (`test.rs`, `props.rs`, mocks inside tests) | Not deployed |
+| `testnet/mock-oracle`, `testnet/mock-router`, `scripts/testnet` | Testnet-only stand-ins (settable price feed, fixed-rate router) and deploy scripts. Never deployed to mainnet |
 | Go keeper (`nectar-keeper`) | Holds no pool funds; can only call `execute`, which the core checks |
 | App, indexer and API (`nectar-app`) | Off-chain; reads state and builds transactions for users to sign |
 | Blend, Soroswap, Reflector, Circle USDC | External dependencies (§5) |
@@ -47,7 +48,8 @@ Specification: [SPEC.md](./SPEC.md). Invariants mapped to tests: [INVARIANTS.md]
 - OperatorRegistry: `set_pool(NectarPool)`.
 - Executor: `blend_pools = [v2 Fixed pool]`, plus a route for XLM through the Soroswap router with a Reflector `Other("XLM")` price.
 - Adapter: `blend_pool = v2.1 Fixed pool`, `cap = 50%` of the pool's target size, `max_util_bps = 9500`.
-- Deploy scripts and the address registry: #14.
+- The house line is created only once deposits cover its notional (capacity rule). At launch that means after the junior seed and the first senior deposits, before the handoff to the Timelock; or later through the Timelock.
+- Deploy scripts: `scripts/testnet`. Address registry: `deployments/testnet.json`. Results with transaction links: [TESTNET.md](./TESTNET.md).
 
 ## 5. External dependencies and assumptions
 
@@ -73,7 +75,7 @@ Specification: [SPEC.md](./SPEC.md). Invariants mapped to tests: [INVARIANTS.md]
 ```bash
 rustup target add wasm32v1-none
 stellar contract build                     # optimized WASM in target/wasm32v1-none/release
-cargo test                                 # 141 tests: unit, property, stateful fuzz, real-Blend harness
+cargo test                                 # 143 tests: unit, property, stateful fuzz, real-Blend harness, testnet stand-ins
 NECTAR_FUZZ_SEEDS=300 NECTAR_FUZZ_STEPS=150 cargo test -p nectar-pool fuzz_stateful   # deep fuzz
 cargo clippy --all-targets -- -D warnings
 ```
@@ -90,5 +92,5 @@ cargo clippy --all-targets -- -D warnings
 | v1 → v2 change summary | §6 above | Done |
 | Scout output, each warning fixed or justified | `audit/SCOUT-TRIAGE.md`, `audit/scout/` | Done |
 | Coverage report | `audit/COVERAGE.md` (95.4% lines) | Done |
-| Testnet deployment and end-to-end transaction links | #14 | Pending |
+| Testnet deployment and end-to-end transaction links | [TESTNET.md](./TESTNET.md), `deployments/testnet*.json` | Done |
 | Freeze tag, commit and WASM hashes | #15 | Pending |

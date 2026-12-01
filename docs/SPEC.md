@@ -207,7 +207,7 @@ There is no slashing: operators never hold pool funds (ADR 0004, D1).
 
 Production wiring: the Timelock is the admin of NectarPool, OperatorRegistry, BlendSupplyAdapter and BlendLiquidationExecutor. The Timelock's own admin is a native 3-of-5 Stellar multisig account, and the guardian is a 2-of-3 multisig. Because the Timelock invokes the target directly, the target's `admin.require_auth()` is satisfied without a signature from anyone.
 
-Deploy order: each contract is constructed with the deployer as admin, so wiring (`set_registry`, `set_oracles`, `set_collateral`, `set_adapter`, `create_line`, `set_pool`, routes) takes effect immediately. The deployer then calls `set_admin(Timelock)` on all four contracts and is left with no power. From that point every change, including later admin and guardian rotation, goes through the Timelock.
+Deploy order: each contract is constructed with the deployer as admin, so wiring (`set_registry`, `set_oracles`, `set_collateral`, `set_adapter`, `create_line`, `set_pool`, routes) takes effect immediately. A line needs capacity (committed ≤ `capacity_bps` × pool assets and junior ≥ `min_coverage_bps` of committed), so `create_line` runs only once deposits cover its `notional_cap`: at launch, after the junior seed and the first senior deposits, or later through the Timelock. The deployer then calls `set_admin(Timelock)` on all four contracts and is left with no power. From that point every change, including later admin and guardian rotation, goes through the Timelock.
 
 ## 5. BlendSupplyAdapter
 
