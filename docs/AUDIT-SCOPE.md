@@ -44,11 +44,11 @@ Specification: [SPEC.md](./SPEC.md). Invariants mapped to tests: [INVARIANTS.md]
 
 - Each contract is deployed with the deployer as admin and wired. The deployer then calls `set_admin(Timelock)` on all four, so the Timelock is the admin of NectarPool, OperatorRegistry, BlendSupplyAdapter and BlendLiquidationExecutor.
 - The Timelock's admin is a native 3-of-5 Stellar multisig account. The guardian of the pool and registry is a 2-of-3 multisig.
-- NectarPool: `set_registry`, `set_oracles`, `set_collateral` (XLM), `set_collateral_cap`, `set_adapter`, `create_line` (house line, premium 0). Parameters as in SPEC §8, including `adapter_buffer_bps = 2000`.
+- NectarPool: `set_registry`, `set_oracles`, `set_collateral` (XLM), `set_collateral_cap`, `set_adapter`. The house line (premium 0) is created afterwards through the Timelock (below). Parameters as in SPEC §8, including `adapter_buffer_bps = 2000`.
 - OperatorRegistry: `set_pool(NectarPool)`.
 - Executor: `blend_pools = [v2 Fixed pool]`, plus a route for XLM through the Soroswap router with a Reflector `Other("XLM")` price.
 - Adapter: `blend_pool = v2.1 Fixed pool`, `cap = 50%` of the pool's target size, `max_util_bps = 9500`.
-- The house line is created only once deposits cover its notional (capacity rule). At launch that means after the junior seed and the first senior deposits, before the handoff to the Timelock; or later through the Timelock.
+- The house line is created only once deposits cover its notional (capacity rule). Mainnet (ADR 0005): after the handover, the admin multisig queues `create_line` on the Timelock and it executes 48h later, so no line exists while the deployer holds admin. Testnet created it before the handover only to avoid the 48h wait.
 - Deploy scripts: `scripts/testnet`. Address registry: `deployments/testnet.json`. Results with transaction links: [TESTNET.md](./TESTNET.md).
 
 ## 5. External dependencies and assumptions
