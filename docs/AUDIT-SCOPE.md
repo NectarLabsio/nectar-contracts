@@ -41,7 +41,7 @@ Specification: [SPEC.md](./SPEC.md). Invariants mapped to tests: [INVARIANTS.md]
 
 ## 4. Deployment wiring (testnet now, mainnet after the audit)
 
-- The Timelock is the admin of NectarPool, OperatorRegistry, BlendSupplyAdapter and BlendLiquidationExecutor.
+- Each contract is deployed with the deployer as admin and wired. The deployer then calls `set_admin(Timelock)` on all four, so the Timelock is the admin of NectarPool, OperatorRegistry, BlendSupplyAdapter and BlendLiquidationExecutor.
 - The Timelock's admin is a native 3-of-5 Stellar multisig account. The guardian of the pool and registry is a 2-of-3 multisig.
 - NectarPool: `set_registry`, `set_oracles`, `set_collateral` (XLM), `set_collateral_cap`, `set_adapter`, `create_line` (house line, premium 0). Parameters as in SPEC §8, including `adapter_buffer_bps = 2000`.
 - OperatorRegistry: `set_pool(NectarPool)`.
@@ -73,7 +73,7 @@ Specification: [SPEC.md](./SPEC.md). Invariants mapped to tests: [INVARIANTS.md]
 ```bash
 rustup target add wasm32v1-none
 stellar contract build                     # optimized WASM in target/wasm32v1-none/release
-cargo test                                 # 135 tests: unit, property, stateful fuzz, real-Blend harness
+cargo test                                 # 141 tests: unit, property, stateful fuzz, real-Blend harness
 NECTAR_FUZZ_SEEDS=300 NECTAR_FUZZ_STEPS=150 cargo test -p nectar-pool fuzz_stateful   # deep fuzz
 cargo clippy --all-targets -- -D warnings
 ```
@@ -89,6 +89,6 @@ cargo clippy --all-targets -- -D warnings
 | Self-identified issue list with remediation | `docs/THREAT_MODEL.md` §5 | Done |
 | v1 → v2 change summary | §6 above | Done |
 | Scout output, each warning fixed or justified | `audit/SCOUT-TRIAGE.md`, `audit/scout/` | Done |
-| Coverage report | `audit/COVERAGE.md` (95.1% lines) | Done |
+| Coverage report | `audit/COVERAGE.md` (95.4% lines) | Done |
 | Testnet deployment and end-to-end transaction links | #14 | Pending |
 | Freeze tag, commit and WASM hashes | #15 | Pending |

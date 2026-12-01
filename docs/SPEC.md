@@ -162,6 +162,8 @@ A timestamp in the future counts as fresh.
 |---|---|
 | `set_paused(bool)` | guardian (blocks deposits, `execute`, `supply_to_adapter`) |
 | `set_registry`, `set_collateral_cap`, `claim_fees(to)`, `upgrade(wasm_hash)` | admin |
+| `set_config(Config)` | admin. Every value re-checked against the ceilings; `usdc`, `admin` and `guardian` must be unchanged (`InvalidConfig`) |
+| `set_guardian(addr)` / `set_admin(addr)` | admin. Emit `role_set` |
 | `version()` and views | none |
 
 Ceilings checked in `Config::validate`:
@@ -190,7 +192,7 @@ Errors 1–31 are listed in `errors.rs`.
 | `is_active(operator)` | view | Active and `bond ≥ min_bond` |
 | `record_execution(operator, profit, latency)` | pool (`set_pool`) | Telemetry only |
 | `deactivate` / `reactivate` | guardian | Never blocks `request_exit` / `withdraw_bond` |
-| `set_pool`, `set_params(min_bond, unbonding_secs)`, `upgrade` | admin | |
+| `set_pool`, `set_params(min_bond, unbonding_secs)`, `set_guardian`, `set_admin`, `upgrade` | admin | |
 
 There is no slashing: operators never hold pool funds (ADR 0004, D1).
 
@@ -198,12 +200,14 @@ There is no slashing: operators never hold pool funds (ADR 0004, D1).
 
 `Config{admin, standard_delay ≥ 48h, upgrade_delay ≥ 7 days}`. Both delays are ≤ 30 days.
 
-- `queue(target, func, args ≤ 16)`: admin only. `eta = now + delay_for(func)`, where the function name `upgrade` gets `upgrade_delay`.
+- `queue(target, func, args ≤ 16)`: admin only. `eta = now + delay_for(func)`, where the function names `upgrade` and `set_admin` get `upgrade_delay` (handing over admin is as powerful as an upgrade) and everything else, including `set_guardian`, gets `standard_delay`.
 - `execute(id)`: anyone, once `now ≥ eta` and `now ≤ eta + 14 days` (else `NotReady` / `Expired`). The operation is removed, then invoked. If the target call fails, the whole transaction reverts and the operation stays queued.
 - `cancel(id)`: admin only.
 - When `target == self`, the Timelock applies `set_delays`, `set_admin` and `upgrade` internally, because Soroban forbids self-calls. Delays can't go below their floors.
 
 Production wiring: the Timelock is the admin of NectarPool, OperatorRegistry, BlendSupplyAdapter and BlendLiquidationExecutor. The Timelock's own admin is a native 3-of-5 Stellar multisig account, and the guardian is a 2-of-3 multisig. Because the Timelock invokes the target directly, the target's `admin.require_auth()` is satisfied without a signature from anyone.
+
+Deploy order: each contract is constructed with the deployer as admin, so wiring (`set_registry`, `set_oracles`, `set_collateral`, `set_adapter`, `create_line`, `set_pool`, routes) takes effect immediately. The deployer then calls `set_admin(Timelock)` on all four contracts and is left with no power. From that point every change, including later admin and guardian rotation, goes through the Timelock.
 
 ## 5. BlendSupplyAdapter
 
@@ -214,7 +218,7 @@ Production wiring: the Timelock is the admin of NectarPool, OperatorRegistry, Bl
 | `supply(amount)` | pool | Checks: idle balance ≥ amount; reserve enabled; Blend utilization < `max_util_bps`; managed + amount ≤ `cap`. Then approves and calls `submit_with_allowance([Supply])` |
 | `withdraw_liquid(to, amount)` | pool; `to` must equal pool | Idle balance first, then up to `min(position, b_supply_assets − d_supply_assets − WITHDRAW_MARGIN(2))`; returns what it sent, never reverts on a liquidity shortfall |
 | `total_managed_assets()`, `liquid_assets()`, `utilization_bps()` | view | Uses the Blend b-rate with 12 decimals |
-| `set_limits(cap, max_util_bps)`, `upgrade` | admin | |
+| `set_limits(cap, max_util_bps)`, `set_admin`, `upgrade` | admin | |
 
 ## 6. BlendLiquidationExecutor
 
@@ -228,7 +232,7 @@ Production wiring: the Timelock is the admin of NectarPool, OperatorRegistry, Bl
 4. Authorize the collateral transfer to `router_pair_for(collateral, usdc)` as the current contract, then `swap_exact_tokens_for_tokens(qty, min_out, [collateral, usdc], self, deadline)`.
 5. Transfer the executor's whole USDC balance to the pool. The executor ends holding no USDC, no collateral and no Blend position (INV-E6).
 
-Admin: `set_route`, `remove_route`, `set_blend_pools`, `upgrade`.
+Admin: `set_route`, `remove_route`, `set_blend_pools`, `set_admin`, `upgrade`.
 
 ## 7. Events
 

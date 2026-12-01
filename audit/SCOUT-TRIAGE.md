@@ -6,11 +6,11 @@
 
 | Contract | Findings | By detector |
 |---|---|---|
-| nectar-pool | 73 | integer_overflow_or_underflow 42, storage_change_events 29, unsafe_unwrap 1, unused_return_enum 1 |
-| operator-registry | 13 | dynamic_storage 1, integer_overflow_or_underflow 2, storage_change_events 9, unsafe_unwrap 1 |
+| nectar-pool | 77 | integer_overflow_or_underflow 42, storage_change_events 32, unnecessary_admin_parameter 1, unsafe_unwrap 1, unused_return_enum 1 |
+| operator-registry | 16 | dynamic_storage 1, integer_overflow_or_underflow 2, storage_change_events 11, unnecessary_admin_parameter 1, unsafe_unwrap 1 |
 | timelock | 8 | avoid_vec_map_input 1, integer_overflow_or_underflow 3, storage_change_events 3, unsafe_unwrap 1 |
-| blend-supply-adapter | 10 | front_running 1, integer_overflow_or_underflow 6, storage_change_events 1, unsafe_map_get 1, unsafe_unwrap 1 |
-| blend-liquidation-executor | 9 | avoid_vec_map_input 1, integer_overflow_or_underflow 4, storage_change_events 3, unsafe_unwrap 1 |
+| blend-supply-adapter | 12 | front_running 1, integer_overflow_or_underflow 6, storage_change_events 2, unnecessary_admin_parameter 1, unsafe_map_get 1, unsafe_unwrap 1 |
+| blend-liquidation-executor | 11 | avoid_vec_map_input 1, integer_overflow_or_underflow 4, storage_change_events 4, unnecessary_admin_parameter 1, unsafe_unwrap 1 |
 
 **Fixed:** `divide_before_multiply` ×2 and two unchecked `10^x` in `BlendLiquidationExecutor::min_out`. It now multiplies first, divides once, and uses checked exponents, so unusual token decimals return `MathOverflow` instead of panicking and rounding loses at most one unit. These findings no longer appear in the executor's output.
 
@@ -29,16 +29,16 @@ The workspace release profile sets `overflow-checks = true`, so any overflow abo
 
 | Location | Class | Note |
 |---|---|---|
-| `contracts/blend-liquidation-executor/src/lib.rs:178` | G | `max_slippage_bps ≤ 1,000` validated in `set_route`. |
-| `contracts/blend-liquidation-executor/src/lib.rs:186` | G | Inside `if udec >= den_exp`. |
-| `contracts/blend-liquidation-executor/src/lib.rs:190` | G | Inside the `else` of that branch. |
-| `contracts/blend-liquidation-executor/src/lib.rs:266` | G | Collateral balance only increases in this call (Blend withdrawal to the executor). |
+| `contracts/blend-liquidation-executor/src/lib.rs:185` | G | `max_slippage_bps ≤ 1,000` validated in `set_route`. |
+| `contracts/blend-liquidation-executor/src/lib.rs:193` | G | Inside `if udec >= den_exp`. |
+| `contracts/blend-liquidation-executor/src/lib.rs:197` | G | Inside the `else` of that branch. |
+| `contracts/blend-liquidation-executor/src/lib.rs:273` | G | Collateral balance only increases in this call (Blend withdrawal to the executor). |
 | `contracts/blend-supply-adapter/src/blend.rs:93` | B | b-token × b_rate with checked_mul before it. |
-| `contracts/blend-supply-adapter/src/lib.rs:134` | G | `0 < liabilities < supply` checked just before. |
-| `contracts/blend-supply-adapter/src/lib.rs:141` | B | Signed, clamped with `.max(0)`. |
-| `contracts/blend-supply-adapter/src/lib.rs:173` | B |  |
-| `contracts/blend-supply-adapter/src/lib.rs:223` | G | `from_idle = idle.min(amount)`. |
-| `contracts/blend-supply-adapter/src/lib.rs:239` | G | The pool's balance only increases during this call; the adapter has no allowance over pool funds. |
+| `contracts/blend-supply-adapter/src/lib.rs:141` | G | `0 < liabilities < supply` checked just before. |
+| `contracts/blend-supply-adapter/src/lib.rs:148` | B | Signed, clamped with `.max(0)`. |
+| `contracts/blend-supply-adapter/src/lib.rs:180` | B |  |
+| `contracts/blend-supply-adapter/src/lib.rs:230` | G | `from_idle = idle.min(amount)`. |
+| `contracts/blend-supply-adapter/src/lib.rs:246` | G | The pool's balance only increases during this call; the adapter has no allowance over pool funds. |
 | `contracts/nectar-pool/src/adapter.rs:118` | B |  |
 | `contracts/nectar-pool/src/adapter.rs:120` | B |  |
 | `contracts/nectar-pool/src/adapter.rs:121` | B |  |
@@ -60,8 +60,8 @@ The workspace release profile sets `overflow-checks = true`, so any overflow abo
 | `contracts/nectar-pool/src/income.rs:69` | G | fee + keeper ≤ gross: `fee_discount_bps + keeper_bps ≤ 10,000` is validated; keeper is 0 for other kinds. |
 | `contracts/nectar-pool/src/income.rs:78` | B |  |
 | `contracts/nectar-pool/src/income.rs:85` | G | `junior = net · w_j / (A_s + w_j) ≤ net`. |
-| `contracts/nectar-pool/src/lib.rs:194` | G | `InsufficientShares` check earlier in the same function. |
-| `contracts/nectar-pool/src/lib.rs:246` | B | Signed difference clamped with `.max(0)`. |
+| `contracts/nectar-pool/src/lib.rs:196` | G | `InsufficientShares` check earlier in the same function. |
+| `contracts/nectar-pool/src/lib.rs:248` | B | Signed difference clamped with `.max(0)`. |
 | `contracts/nectar-pool/src/lines.rs:197` | B |  |
 | `contracts/nectar-pool/src/lines.rs:202` | B |  |
 | `contracts/nectar-pool/src/lines.rs:216` | G | `last_accrual` is always a past ledger timestamp. |
@@ -80,11 +80,11 @@ The workspace release profile sets `overflow-checks = true`, so any overflow abo
 | `contracts/nectar-pool/src/math.rs:39` | M |  |
 | `contracts/nectar-pool/src/oracle.rs:158` | D | `d = max(decimals)` so `d − q.decimals ≥ 0`; both ≤ 18. |
 | `contracts/nectar-pool/src/oracle.rs:163` | G | `hi ≥ lo` by construction. |
-| `contracts/operator-registry/src/lib.rs:338` | C |  |
-| `contracts/operator-registry/src/lib.rs:340` | C |  |
-| `contracts/timelock/src/lib.rs:186` | T |  |
-| `contracts/timelock/src/lib.rs:188` | C |  |
-| `contracts/timelock/src/lib.rs:220` | T |  |
+| `contracts/operator-registry/src/lib.rs:345` | C |  |
+| `contracts/operator-registry/src/lib.rs:347` | C |  |
+| `contracts/timelock/src/lib.rs:187` | T |  |
+| `contracts/timelock/src/lib.rs:189` | C |  |
+| `contracts/timelock/src/lib.rs:221` | T |  |
 
 ## Other detectors
 
@@ -93,9 +93,10 @@ The workspace release profile sets `overflow-checks = true`, so any overflow abo
 | `avoid_vec_map_input` | 2 | Justified. Both inputs are bounded and admin-only: Timelock `queue` args ≤ 16 (`TooManyArgs`), executor `set_blend_pools` ≤ 8 pools (`InvalidConfig`). |
 | `dynamic_storage` | 1 | Justified. The operator list is a persistent `Vec<Address>` capped at 256 entries (`TooManyOperators`), well under the entry size limit. |
 | `front_running` | 1 | False positive. `withdraw_liquid` is callable only by the pool (`pool.require_auth()`) and can only send to the pool (`to == pool`); no third party can order around it for gain. |
-| `storage_change_events` | 45 | Justified. Deposits, withdrawals, income, losses, breaker trips, lines, executions, adapter moves, registrations and status changes all emit events from shared helpers, which the detector does not follow (SPEC §7). The flagged admin setters (`set_oracles`, `set_registry`, `set_collateral_cap`, `set_limits`, `set_route`, `remove_route`, `set_blend_pools`, `set_pool`, `set_params`) are only reachable through the Timelock, whose `Queued` and `Executed` events carry target, function and arguments, so every admin change is on-chain and alerted (THREAT_MODEL §4). |
+| `storage_change_events` | 52 | Justified. Deposits, withdrawals, income, losses, breaker trips, lines, executions, adapter moves, registrations and status changes all emit events from shared helpers, which the detector does not follow (SPEC §7). The new `set_config`, `set_guardian` and `set_admin` emit `config_set` / `role_set` directly; the detector still flags them. The flagged admin setters (`set_oracles`, `set_registry`, `set_collateral_cap`, `set_limits`, `set_route`, `remove_route`, `set_blend_pools`, `set_pool`, `set_params`) are only reachable through the Timelock, whose `Queued` and `Executed` events carry target, function and arguments, so every admin change is on-chain and alerted (THREAT_MODEL §4). |
 | `unsafe_map_get` | 1 | False positive. The code uses `.unwrap_or(0)`: a missing Blend position means zero. |
 | `unsafe_unwrap` | 5 | False positive. `Config` is written by `__constructor`, which runs atomically with deployment, so it is always present. An `unwrap` that can never fail adds no risk; replacing it would add an error path that is never taken. |
+| `unnecessary_admin_parameter` | 4 | False positive. In `set_admin(admin)` the parameter is the *new* admin; authorization is `require_auth` on the admin already stored in `Config`, never on the argument. Tests: `role_rotation_moves_power`, `admin_rotation_is_admin_only`. |
 | `unused_return_enum` | 1 | False positive. `recall_from_adapter` returns `Err(Unauthorized)` early by design; the enum is the return value. |
 
 ## Reproducing

@@ -2,7 +2,7 @@
 
 Measured with `cargo llvm-cov` (llvm-tools from Rust 1.97.1) over the whole test suite: unit tests, 7 property tests, the stateful fuzz (12 seeds × 120 steps), and the real-Blend harness. Test files (`test.rs`, `props.rs`) and the harness crate are excluded from the denominators.
 
-**Total: 95.1% of lines, 93.5% of regions.**
+**Total: 95.4% of lines, 93.8% of regions.**
 
 | File | Regions | Region coverage | Lines | Line coverage |
 |---|---|---|---|---|
@@ -10,16 +10,16 @@ Measured with `cargo llvm-cov` (llvm-tools from Rust 1.97.1) over the whole test
 | nectar-pool/src/math.rs | 327 | 96.6% | 156 | 98.7% |
 | nectar-pool/src/income.rs | 321 | 96.0% | 198 | 98.5% |
 | nectar-pool/src/lines.rs | 545 | 93.0% | 331 | 97.0% |
-| nectar-pool/src/lib.rs | 961 | 94.5% | 513 | 96.5% |
+| nectar-pool/src/lib.rs | 1,021 | 94.8% | 549 | 96.7% |
 | nectar-pool/src/storage.rs | 148 | 96.6% | 110 | 95.5% |
 | nectar-pool/src/oracle.rs | 170 | 92.9% | 98 | 93.9% |
-| operator-registry/src/lib.rs | 389 | 93.6% | 256 | 94.9% |
-| timelock/src/lib.rs | 228 | 90.4% | 129 | 92.3% |
-| blend-supply-adapter/src/lib.rs | 290 | 91.7% | 175 | 92.0% |
+| operator-registry/src/lib.rs | 427 | 94.2% | 280 | 95.4% |
+| timelock/src/lib.rs | 231 | 90.5% | 129 | 92.3% |
+| blend-supply-adapter/src/lib.rs | 309 | 92.2% | 187 | 92.5% |
 | blend-supply-adapter/src/blend.rs | 27 | 74.1% | 19 | 73.7% |
-| blend-liquidation-executor/src/lib.rs | 347 | 88.5% | 208 | 88.9% |
+| blend-liquidation-executor/src/lib.rs | 366 | 90.2% | 220 | 90.9% |
 | blend-liquidation-executor/src/ext.rs | 4 | 0.0% | 4 | 0.0% |
-| **Total** | **4,068** | **93.5%** | **2,342** | **95.1%** |
+| **Total** | **4,207** | **93.8%** | **2,426** | **95.4%** |
 
 ## What the uncovered parts are
 

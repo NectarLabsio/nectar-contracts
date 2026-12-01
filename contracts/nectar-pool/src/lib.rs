@@ -36,7 +36,9 @@ pub use oracle::{
 };
 pub use storage::{Config, Position, Tranche, TrancheState};
 
-use soroban_sdk::{contract, contractimpl, token, Address, Bytes, BytesN, ContractExecutable, Env};
+use soroban_sdk::{
+    contract, contractimpl, symbol_short, token, Address, Bytes, BytesN, ContractExecutable, Env,
+};
 
 use math::{assets_for_mint, assets_for_redeem, bps_ceil, shares_for_deposit, shares_for_withdraw};
 use storage::DAY_SECS;
@@ -724,6 +726,51 @@ impl NectarPool {
         storage::bump_instance(&env);
         storage::set_paused(&env, paused);
         events::PausedSet { paused }.publish(&env);
+    }
+
+    /// Admin (Timelock, 48h): replace the economic parameters. Every value is re-checked
+    /// against the immutable ceilings. `usdc` can never change; `admin` and `guardian` change
+    /// only through `set_admin` / `set_guardian`.
+    pub fn set_config(env: Env, config: Config) -> Result<(), Error> {
+        let cur = storage::config(&env);
+        cur.admin.require_auth();
+        if config.usdc != cur.usdc || config.admin != cur.admin || config.guardian != cur.guardian {
+            return Err(Error::InvalidConfig);
+        }
+        config.validate()?;
+        storage::bump_instance(&env);
+        storage::set_config(&env, &config);
+        events::ConfigSet { config }.publish(&env);
+        Ok(())
+    }
+
+    /// Admin (Timelock, 48h): rotate the guardian.
+    pub fn set_guardian(env: Env, guardian: Address) {
+        let mut c = storage::config(&env);
+        c.admin.require_auth();
+        storage::bump_instance(&env);
+        c.guardian = guardian.clone();
+        storage::set_config(&env, &c);
+        events::RoleSet {
+            role: symbol_short!("guardian"),
+            account: guardian,
+        }
+        .publish(&env);
+    }
+
+    /// Admin (Timelock, 7-day upgrade delay): hand admin to a new account. Used once at deploy
+    /// to move admin from the deployer to the Timelock.
+    pub fn set_admin(env: Env, admin: Address) {
+        let mut c = storage::config(&env);
+        c.admin.require_auth();
+        storage::bump_instance(&env);
+        c.admin = admin.clone();
+        storage::set_config(&env, &c);
+        events::RoleSet {
+            role: symbol_short!("admin"),
+            account: admin,
+        }
+        .publish(&env);
     }
 
     /// Admin = Timelock in production, so an upgrade always waits the 7-day upgrade delay.

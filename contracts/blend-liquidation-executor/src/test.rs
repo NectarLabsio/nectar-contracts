@@ -395,3 +395,16 @@ fn route_and_pool_admin_bounds() {
     t.env.set_auths(&[]);
     assert!(t.ex.try_remove_route(&t.xlm.address).is_err(), "admin only");
 }
+
+#[test]
+fn admin_rotation_is_admin_only() {
+    let t = setup();
+    let old = t.ex.config().admin;
+    let a = Address::generate(&t.env);
+    t.ex.set_admin(&a);
+    assert_eq!(t.env.auths()[0].0, old);
+    t.ex.remove_route(&t.xlm.address);
+    assert_eq!(t.env.auths()[0].0, a);
+    t.env.set_auths(&[]);
+    assert!(t.ex.try_set_admin(&old).is_err());
+}

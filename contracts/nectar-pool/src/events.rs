@@ -1,4 +1,4 @@
-use soroban_sdk::{contractevent, Address};
+use soroban_sdk::{contractevent, Address, Symbol};
 
 /// `tranche`: 0 = senior, 1 = junior.
 #[contractevent(topics = ["deposit"])]
@@ -150,4 +150,18 @@ pub struct Harvested {
     #[topic]
     pub adapter: Address,
     pub gross: i128,
+}
+
+#[contractevent(topics = ["config_set"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConfigSet {
+    pub config: crate::storage::Config,
+}
+
+#[contractevent(topics = ["role_set"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RoleSet {
+    #[topic]
+    pub role: Symbol,
+    pub account: Address,
 }

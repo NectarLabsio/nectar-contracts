@@ -5,8 +5,8 @@
 //! is this Timelock. Anyone can execute a call once its delay has passed, within a grace
 //! window. The admin can cancel any queued call.
 //!
-//! The delay depends only on the function name: `upgrade` waits `upgrade_delay` (floor 7 days),
-//! everything else waits `standard_delay` (floor 48 hours). The floors are immutable.
+//! The delay depends only on the function name: `upgrade` and `set_admin` wait `upgrade_delay`
+//! (floor 7 days), everything else waits `standard_delay` (floor 48 hours). The floors are immutable.
 //!
 //! Self-administration (`set_delays`, `set_admin`, `upgrade` on the Timelock) is queued with
 //! the Timelock as target and applied internally by `execute`: Soroban forbids a contract from
@@ -169,7 +169,8 @@ impl Timelock {
     /// Delay for a function name: `upgrade` → upgrade delay, anything else → standard delay.
     pub fn delay_for(env: Env, func: Symbol) -> u64 {
         let c = cfg(&env);
-        if func == symbol_short!("upgrade") {
+        // Handing over admin is as powerful as an upgrade, so it waits the same delay.
+        if func == symbol_short!("upgrade") || func == Symbol::new(&env, "set_admin") {
             c.upgrade_delay
         } else {
             c.standard_delay

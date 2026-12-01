@@ -15,7 +15,7 @@
 
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
-    contract, contracterror, contractevent, contractimpl, contracttype, token, vec,
+    contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, token, vec,
     xdr::FromXdr,
     Address, Bytes, BytesN, ContractExecutable, Env, IntoVal, Symbol, Vec,
 };
@@ -98,6 +98,13 @@ pub struct FillParams {
 enum Key {
     Config,
     Route(Address),
+}
+
+#[contractevent(topics = ["role_set"])]
+pub struct RoleSet {
+    #[topic]
+    pub role: Symbol,
+    pub account: Address,
 }
 
 #[contractevent(topics = ["liq_filled"])]
@@ -336,6 +343,20 @@ impl BlendLiquidationExecutor {
         validate_config(&c)?;
         env.storage().instance().set(&Key::Config, &c);
         Ok(())
+    }
+
+    /// Admin (Timelock, 7-day upgrade delay): hand admin to a new account.
+    pub fn set_admin(env: Env, admin: Address) {
+        let mut c = cfg(&env);
+        c.admin.require_auth();
+        bump(&env);
+        c.admin = admin.clone();
+        env.storage().instance().set(&Key::Config, &c);
+        RoleSet {
+            role: symbol_short!("admin"),
+            account: admin,
+        }
+        .publish(&env);
     }
 
     pub fn upgrade(env: Env, wasm_hash: BytesN<32>) {

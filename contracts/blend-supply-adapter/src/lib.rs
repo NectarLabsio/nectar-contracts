@@ -10,8 +10,8 @@
 //! - The pool treats every return value here as untrusted and checks its own balance.
 
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, token, vec, Address,
-    BytesN, ContractExecutable, Env,
+    contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, token, vec,
+    Address, BytesN, ContractExecutable, Env, Symbol,
 };
 
 mod blend;
@@ -70,6 +70,13 @@ impl Config {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Key {
     Config,
+}
+
+#[contractevent(topics = ["role_set"])]
+pub struct RoleSet {
+    #[topic]
+    pub role: Symbol,
+    pub account: Address,
 }
 
 #[contractevent(topics = ["adapter_supply"])]
@@ -276,6 +283,20 @@ impl BlendSupplyAdapter {
         c.validate()?;
         env.storage().instance().set(&Key::Config, &c);
         Ok(())
+    }
+
+    /// Admin (Timelock, 7-day upgrade delay): hand admin to a new account.
+    pub fn set_admin(env: Env, admin: Address) {
+        let mut c = cfg(&env);
+        c.admin.require_auth();
+        bump(&env);
+        c.admin = admin.clone();
+        env.storage().instance().set(&Key::Config, &c);
+        RoleSet {
+            role: symbol_short!("admin"),
+            account: admin,
+        }
+        .publish(&env);
     }
 
     /// Admin = Timelock, so upgrades wait the 7-day delay.

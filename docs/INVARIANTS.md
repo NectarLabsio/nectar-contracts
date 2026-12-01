@@ -77,9 +77,10 @@ Run the deep fuzz locally with `NECTAR_FUZZ_SEEDS=300 NECTAR_FUZZ_STEPS=150 carg
 |---|---|---|
 | INV-R1 | A bond is only ever refunded to its own operator, in full, after unbonding. Deactivation never traps it. | registry `register_and_full_bond_lifecycle`, `guardian_deactivation_blocks_execution_but_never_traps_bond` |
 | INV-R2 | Only the pool records execution telemetry. | registry `telemetry_is_pool_only`, `telemetry_without_pool_auth_fails` |
-| INV-G1 | Parameter changes wait ≥ 48 h and upgrades ≥ 7 days. The floors can't be lowered. | timelock `queued_call_executes_after_delay_without_any_signature`, `upgrade_calls_wait_seven_days`, `delays_change_only_through_the_timelock_and_respect_floors`, `constructor_rejects_short_delays` |
+| INV-G1 | Parameter changes wait ≥ 48 h; upgrades and admin handover wait ≥ 7 days. The floors can't be lowered. | timelock `queued_call_executes_after_delay_without_any_signature`, `upgrade_calls_wait_seven_days`, `delays_change_only_through_the_timelock_and_respect_floors`, `constructor_rejects_short_delays`, `admin_rotation_goes_through_the_timelock`, `target_role_rotation_through_the_timelock` |
 | INV-G2 | The admin multisig can't bypass the Timelock. A queued call runs at most once and expires after the grace window. | timelock `admin_cannot_bypass_the_timelock`, `failing_target_call_reverts_and_keeps_the_operation`, `operations_expire_after_grace` |
 | INV-G3 | Every contract's `upgrade` is admin-gated (admin = Timelock in production). | pool and registry `upgrade_requires_admin` |
+| INV-G4 | Parameters and roles change only by the admin. `set_config` re-checks every ceiling and can't change `usdc`, `admin` or `guardian`. After rotation, the old admin or guardian has no power. | pool `set_config_is_admin_only_and_bounded`, `role_rotation_moves_power`; registry `role_rotation_is_admin_only`; adapter and executor `admin_rotation_is_admin_only`; timelock `target_role_rotation_through_the_timelock` |
 
 ## Findings from this suite
 

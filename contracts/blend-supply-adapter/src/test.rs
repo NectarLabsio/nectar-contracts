@@ -338,3 +338,16 @@ fn positions_map_is_keyed_by_reserve_index() {
     let want: Map<u32, i128> = Map::from_array(&t.env, [(3, 100 * USDC)]);
     assert_eq!(p.supply, want);
 }
+
+#[test]
+fn admin_rotation_is_admin_only() {
+    let t = setup();
+    let old = t.ad.config().admin;
+    let a = Address::generate(&t.env);
+    t.ad.set_admin(&a);
+    assert_eq!(t.env.auths()[0].0, old);
+    t.ad.set_limits(&USDC, &9_000);
+    assert_eq!(t.env.auths()[0].0, a);
+    t.env.set_auths(&[]);
+    assert!(t.ad.try_set_admin(&old).is_err());
+}

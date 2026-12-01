@@ -9,8 +9,8 @@
 //! Only the configured pool may record execution telemetry.
 
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, token, Address, BytesN,
-    ContractExecutable, Env, String, Vec,
+    contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, token,
+    Address, BytesN, ContractExecutable, Env, String, Symbol, Vec,
 };
 
 #[cfg(test)]
@@ -87,6 +87,13 @@ enum Key {
     Pool,
     List,
     Op(Address),
+}
+
+#[contractevent(topics = ["role_set"])]
+pub struct RoleSet {
+    #[topic]
+    pub role: Symbol,
+    pub account: Address,
 }
 
 #[contractevent(topics = ["op_registered"])]
@@ -395,6 +402,34 @@ impl OperatorRegistry {
         validate(&c)?;
         env.storage().instance().set(&Key::Config, &c);
         Ok(())
+    }
+
+    /// Admin (Timelock, 48h): rotate the guardian.
+    pub fn set_guardian(env: Env, guardian: Address) {
+        let mut c = cfg(&env);
+        c.admin.require_auth();
+        bump(&env);
+        c.guardian = guardian.clone();
+        env.storage().instance().set(&Key::Config, &c);
+        RoleSet {
+            role: symbol_short!("guardian"),
+            account: guardian,
+        }
+        .publish(&env);
+    }
+
+    /// Admin (Timelock, 7-day upgrade delay): hand admin to a new account.
+    pub fn set_admin(env: Env, admin: Address) {
+        let mut c = cfg(&env);
+        c.admin.require_auth();
+        bump(&env);
+        c.admin = admin.clone();
+        env.storage().instance().set(&Key::Config, &c);
+        RoleSet {
+            role: symbol_short!("admin"),
+            account: admin,
+        }
+        .publish(&env);
     }
 
     // ------------------------------------------------------------ views

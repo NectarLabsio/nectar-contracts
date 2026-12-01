@@ -236,3 +236,21 @@ fn upgrade_requires_admin() {
     let h = soroban_sdk::BytesN::from_array(&t.env, &[1; 32]);
     assert!(t.reg.try_upgrade(&h).is_err());
 }
+
+#[test]
+fn role_rotation_is_admin_only() {
+    let t = setup();
+    let g = Address::generate(&t.env);
+    let a = Address::generate(&t.env);
+    t.reg.set_guardian(&g);
+    assert_eq!(t.env.auths()[0].0, t.admin);
+    t.reg.set_admin(&a);
+    assert_eq!(t.env.auths()[0].0, t.admin);
+    let c = t.reg.config();
+    assert_eq!((c.admin, c.guardian), (a.clone(), g));
+    t.reg.set_params(&(2_000 * USDC), &WEEK);
+    assert_eq!(t.env.auths()[0].0, a);
+    t.env.set_auths(&[]);
+    assert!(t.reg.try_set_admin(&t.admin).is_err());
+    assert!(t.reg.try_set_guardian(&t.guardian).is_err());
+}

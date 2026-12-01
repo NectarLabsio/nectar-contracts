@@ -18,7 +18,7 @@ Behaviour is specified in [SPEC.md](./SPEC.md), and invariant IDs (INV-*) refer 
 | Depositor | Untrusted | Deposit and withdraw their own position |
 | Operator (keeper) | Untrusted, bonded | Call `execute` on active lines with chosen `params` |
 | Anyone | Untrusted | Trip the breaker, `supply_to_adapter`, `harvest`, `accrue_premium`, close expired lines, `Timelock.execute` once ready |
-| Admin | Trusted but delayed | 3-of-5 multisig, acts only through the Timelock (48h; 7 days for upgrades) |
+| Admin | Trusted but delayed | 3-of-5 multisig, acts only through the Timelock (48h; 7 days for upgrades and admin handover) |
 | Guardian | Trusted, limited | 2-of-3 multisig: pause and unpause, clear the breaker, recall adapter funds, deactivate operators. Can't move funds anywhere except back into the pool |
 | Premium payer | Untrusted | Fund a line's premium |
 | Executor, adapter | Untrusted modules | Code the pool calls. The pool checks results only by its own balance |
@@ -318,4 +318,5 @@ Likelihood scale: **Low** (needs a key compromise or a bug in an audited depende
 | 7 | USDC sent directly to the pool is not booked; it stays as surplus cash | Informational | By design (it can't move the share price) |
 | 8 | Reflector timestamps in the future count as fresh | Informational | Reflector rounds to its resolution; deviation check still applies |
 | 9 | Admin can set an adapter or executor; a malicious module is bounded but not impossible | Design limitation | 48h Timelock; balance checks; adapter cap; `per_exec_cap` |
+| 11 | No setter for pool parameters or roles after deploy: SPEC promised Timelock-delayed changes, but only `upgrade` could change them | Medium | Fixed in #32: `set_config` (ceilings re-checked, `usdc`/roles fixed), `set_guardian` (48h), `set_admin` (7-day delay) |
 | 10 | Executor `min_out` divided before multiplying and used an unchecked `10^x` (Scout) | Low | Fixed in #13: multiply first, single division, checked exponents |

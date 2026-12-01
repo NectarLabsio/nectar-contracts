@@ -229,7 +229,50 @@ fn admin_rotation_goes_through_the_timelock() {
         t.tl.queue(&t.tl.address, &Symbol::new(&t.env, "nope"), &vec![&t.env]);
     t.env.set_auths(&[]);
     t.wait(MIN_STANDARD_DELAY);
+    // Handing over admin waits the upgrade delay, not the standard one.
+    assert_eq!(t.tl.try_execute(&id).err(), Some(Ok(Error::NotReady)));
+    t.wait(MIN_UPGRADE_DELAY - MIN_STANDARD_DELAY);
     t.tl.execute(&id);
     assert_eq!(t.tl.config().admin, new_admin);
     assert_eq!(t.tl.try_execute(&bad).err(), Some(Ok(Error::BadSelfCall)));
+}
+
+#[test]
+fn target_role_rotation_through_the_timelock() {
+    let t = setup();
+    assert_eq!(
+        t.tl.delay_for(&Symbol::new(&t.env, "set_admin")),
+        MIN_UPGRADE_DELAY
+    );
+    assert_eq!(
+        t.tl.delay_for(&Symbol::new(&t.env, "set_guardian")),
+        MIN_STANDARD_DELAY
+    );
+    let g = Address::generate(&t.env);
+    let a = Address::generate(&t.env);
+    t.env.mock_all_auths();
+    let gid = t.tl.queue(
+        &t.reg.address,
+        &Symbol::new(&t.env, "set_guardian"),
+        &vec![&t.env, g.into_val(&t.env)],
+    );
+    let aid = t.tl.queue(
+        &t.reg.address,
+        &Symbol::new(&t.env, "set_admin"),
+        &vec![&t.env, a.into_val(&t.env)],
+    );
+    t.env.set_auths(&[]);
+    t.wait(MIN_STANDARD_DELAY);
+    t.tl.execute(&gid);
+    assert_eq!(t.reg.config().guardian, g);
+    assert_eq!(t.tl.try_execute(&aid).err(), Some(Ok(Error::NotReady)));
+    t.wait(MIN_UPGRADE_DELAY - MIN_STANDARD_DELAY);
+    t.tl.execute(&aid);
+    assert_eq!(t.reg.config().admin, a);
+    // The Timelock no longer controls the registry.
+    t.env.mock_all_auths();
+    let late = t.queue_set_params(3_000 * USDC);
+    t.env.set_auths(&[]);
+    t.wait(MIN_STANDARD_DELAY);
+    assert!(t.tl.try_execute(&late).is_err());
 }

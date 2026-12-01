@@ -1548,6 +1548,59 @@ fn execution_pulls_cash_from_adapter_when_short() {
 }
 
 #[test]
+fn set_config_is_admin_only_and_bounded() {
+    let t = setup();
+    let mut c = t.pool.config();
+    let admin = c.admin.clone();
+    c.senior_cap = 10 * USDC;
+    c.adapter_buffer_bps = 2_000;
+    t.pool.set_config(&c);
+    assert_eq!(t.env.auths()[0].0, admin);
+    assert_eq!(t.pool.config(), c);
+    // Ceilings still apply.
+    let mut bad = c.clone();
+    bad.fee_premium_bps = 2_501;
+    assert_eq!(t.pool.try_set_config(&bad), Err(Ok(Error::InvalidConfig)));
+    // usdc, admin and guardian can't change through set_config.
+    for i in 0..3 {
+        let mut b = c.clone();
+        match i {
+            0 => b.usdc = Address::generate(&t.env),
+            1 => b.admin = Address::generate(&t.env),
+            _ => b.guardian = Address::generate(&t.env),
+        }
+        assert_eq!(t.pool.try_set_config(&b), Err(Ok(Error::InvalidConfig)));
+    }
+    // The new cap is enforced.
+    t.seed_junior(1_000);
+    let s = t.user(100);
+    assert!(t.pool.try_deposit(&s, &(11 * USDC)).is_err());
+    t.env.set_auths(&[]);
+    assert!(t.pool.try_set_config(&c).is_err());
+}
+
+#[test]
+fn role_rotation_moves_power() {
+    let t = setup();
+    let old_admin = t.pool.config().admin;
+    let g = Address::generate(&t.env);
+    t.pool.set_guardian(&g);
+    assert_eq!(t.env.auths()[0].0, old_admin);
+    t.pool.set_paused(&true);
+    assert_eq!(t.env.auths()[0].0, g);
+    let a = Address::generate(&t.env);
+    t.pool.set_admin(&a);
+    assert_eq!(t.env.auths()[0].0, old_admin);
+    let c = t.pool.config();
+    assert_eq!((c.admin.clone(), c.guardian.clone()), (a.clone(), g));
+    t.pool.set_config(&c);
+    assert_eq!(t.env.auths()[0].0, a);
+    t.env.set_auths(&[]);
+    assert!(t.pool.try_set_admin(&old_admin).is_err());
+    assert!(t.pool.try_set_guardian(&old_admin).is_err());
+}
+
+#[test]
 fn upgrade_requires_admin() {
     let t = setup();
     t.env.set_auths(&[]);
