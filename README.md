@@ -10,7 +10,12 @@ Soroban contracts for **Nectar Protocol v2**: committed exit liquidity for token
 | `blend-supply-adapter` | Idle-cash yield on the Blend v2.1 Fixed pool (capped) |
 | `blend-liquidation-executor` | Atomic Blend fill + repay + withdraw in a single `submit` |
 
-This repository is the audit scope (Stellar Audit Bank). The specification lives in `docs/`.
+This repository is the audit scope (Stellar Audit Bank). The specification lives in `docs/`:
+
+- [SPEC.md](docs/SPEC.md): contract specification
+- [INVARIANTS.md](docs/INVARIANTS.md): invariants mapped to tests
+- [THREAT_MODEL.md](docs/THREAT_MODEL.md): STRIDE, scenario register, monitoring and response
+- [AUDIT-SCOPE.md](docs/AUDIT-SCOPE.md): scope, dependencies, v1 → v2 changes, readiness checklist
 v1 contracts (tag `audit-freeze-v1`) are in [NectarLabsio/nectar](https://github.com/NectarLabsio/nectar).
 
 ## Build

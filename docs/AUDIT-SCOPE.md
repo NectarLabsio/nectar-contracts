@@ -1,0 +1,94 @@
+# Nectar v2 — Audit scope
+
+The initial Audit Bank audit covers the five contracts that hold or move live funds at launch. Every other module stays at a cap of 0 until it has its own audit.
+
+The frozen commit and the optimized WASM hashes are recorded in `FREEZE-NOTE.md` at the `audit-freeze-v2` tag (#15). The counts below come from the current `main` and will be re-measured at the tag.
+
+## 1. In scope
+
+| Contract | Source files | Functional LOC¹ | Why it's in scope |
+|---|---|---|---|
+| NectarPool | `contracts/nectar-pool/src/{lib,storage,math,income,adapter,lines,oracle,events,errors}.rs` | 1,863 | Holds all depositor funds: tranches, share math, waterfall, losses, commitment lines, `execute` settlement, circuit breaker, adapter accounting |
+| OperatorRegistry | `contracts/operator-registry/src/lib.rs` | 359 | Operator bonds (USDC), activation, telemetry |
+| Timelock | `contracts/timelock/src/lib.rs` | 212 | Admin of every contract: parameters, modules, lines, upgrades |
+| BlendSupplyAdapter | `contracts/blend-supply-adapter/src/{lib,blend}.rs` | 321 | Holds up to 50% of pool assets in Blend |
+| BlendLiquidationExecutor | `contracts/blend-liquidation-executor/src/{lib,ext}.rs` | 347 | Receives drawn USDC on every execution; depositor profit flows through it |
+| **Total** | | **3,102** | |
+
+¹ Non-blank, non-comment Rust lines, excluding `test.rs`, `props.rs` and inline `#[cfg(test)]` modules.
+
+Specification: [SPEC.md](./SPEC.md). Invariants mapped to tests: [INVARIANTS.md](./INVARIANTS.md). Threats and scenarios: [THREAT_MODEL.md](./THREAT_MODEL.md).
+
+## 2. Out of scope
+
+| Item | Why |
+|---|---|
+| `harness/blend` | Test-only crate. It vendors Blend's official v2.0.0 WASM to run integration tests |
+| Test files (`test.rs`, `props.rs`, mocks inside tests) | Not deployed |
+| Go keeper (`nectar-keeper`) | Holds no pool funds; can only call `execute`, which the core checks |
+| App, indexer and API (`nectar-app`) | Off-chain; reads state and builds transactions for users to sign |
+| Blend, Soroswap, Reflector, Circle USDC | External dependencies (§5) |
+| Phase 2 modules: RedemptionEscrow, RWA executors, T-bill adapter, transferable senior token, cross-chain adapter | Not built. Each one is audited before its cap goes above 0. `Mode::Hold` is rejected at launch |
+
+## 3. Areas we most want reviewed
+
+1. **Share math and exit rounding** (`math.rs`, tranche paths in `lib.rs`): the epoch reset, the exit side taking the pool-favourable of offset and pro rata, and dust handling.
+2. **`execute` settlement** (`lines.rs`): the order of checks, the balance-delta check, the `Lock` handling on every exit path, the keeper transfer, and the cross-contract auth into the registry.
+3. **Adapter accounting** (`adapter.rs`): principal versus yield cash, `harvest` booking only what arrives, buffer computation, write-down.
+4. **Executor auth and swap** (`blend-liquidation-executor`): the pre-authorized collateral transfer to the Soroswap pair, `min_out` from Reflector, and returning the whole USDC balance.
+5. **Timelock self-dispatch**: `apply_self` and delay floors; the operation is removed before the call and stays queued if the call fails.
+6. **Oracle condition logic**: staleness, decimal normalisation, and the case where the DEX feed is missing.
+
+## 4. Deployment wiring (testnet now, mainnet after the audit)
+
+- The Timelock is the admin of NectarPool, OperatorRegistry, BlendSupplyAdapter and BlendLiquidationExecutor.
+- The Timelock's admin is a native 3-of-5 Stellar multisig account. The guardian of the pool and registry is a 2-of-3 multisig.
+- NectarPool: `set_registry`, `set_oracles`, `set_collateral` (XLM), `set_collateral_cap`, `set_adapter`, `create_line` (house line, premium 0). Parameters as in SPEC §8, including `adapter_buffer_bps = 2000`.
+- OperatorRegistry: `set_pool(NectarPool)`.
+- Executor: `blend_pools = [v2 Fixed pool]`, plus a route for XLM through the Soroswap router with a Reflector `Other("XLM")` price.
+- Adapter: `blend_pool = v2.1 Fixed pool`, `cap = 50%` of the pool's target size, `max_util_bps = 9500`.
+- Deploy scripts and the address registry: #14.
+
+## 5. External dependencies and assumptions
+
+| Dependency | Version / address | Assumption |
+|---|---|---|
+| soroban-sdk | `=30.0.0` | Protocol 30 host semantics: re-entry forbidden; `require_auth` from the direct invoker |
+| Blend v2 pool | Code hash `a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e` (official v2.0.0 release). Mainnet v2 Fixed `CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD` and v2.1 Fixed `CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO` run this exact hash | `submit_with_allowance` behaves as in the tested WASM; fill, repay and withdraw work in one submit from a contract |
+| Reflector | External `CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN`, DEX `CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M` | SEP-40 `lastprice` and `decimals`; two independent feeds |
+| Soroswap router | soroswap/core | `swap_exact_tokens_for_tokens` with `to.require_auth()` and the pair transfer inside the router |
+| USDC | Circle SAC | Standard SEP-41 token; no fee-on-transfer, no rebasing |
+
+## 6. What changed from v1 (`audit-freeze-v1`)
+
+| | Change |
+|---|---|
+| **Removed** | Keeper custody of drawn funds; principal slashing; `draw` / `return_proceeds`; `flash_draw`; referral engine and the AuthorizedModule hook |
+| **Added** | Senior and junior tranches with epochs; income waterfall with immutable fee ceilings; junior-first losses; commitment lines with prepaid premiums and capacity rules; single-transaction `execute` through allow-listed executors; two-feed circuit breaker; yield adapter with a cash buffer and balance-delta accounting; Timelock as admin of every contract; refundable operator bonds |
+| **Deferred** | RedemptionEscrow and Hold mode; RWA executors; T-bill adapter; transferable senior share token; Blend interest auctions |
+| **Toolchain** | soroban-sdk 22 → 30.0.0 (Protocol 30) |
+
+## 7. How to build and test
+
+```bash
+rustup target add wasm32v1-none
+stellar contract build                     # optimized WASM in target/wasm32v1-none/release
+cargo test                                 # 135 tests: unit, property, stateful fuzz, real-Blend harness
+NECTAR_FUZZ_SEEDS=300 NECTAR_FUZZ_STEPS=150 cargo test -p nectar-pool fuzz_stateful   # deep fuzz
+cargo clippy --all-targets -- -D warnings
+```
+
+## 8. Readiness package checklist
+
+| Item | Where | Status |
+|---|---|---|
+| Specification | `docs/SPEC.md` | Done |
+| Invariants mapped to tests | `docs/INVARIANTS.md` | Done |
+| STRIDE threat model and scenario register | `docs/THREAT_MODEL.md` | Done |
+| Monitoring and response plan | `docs/THREAT_MODEL.md` §4 | Done |
+| Self-identified issue list with remediation | `docs/THREAT_MODEL.md` §5 | Done |
+| v1 → v2 change summary | §6 above | Done |
+| Scout output, each warning fixed or justified | #13 | Pending |
+| Coverage report | #13 | Pending |
+| Testnet deployment and end-to-end transaction links | #14 | Pending |
+| Freeze tag, commit and WASM hashes | #15 | Pending |
