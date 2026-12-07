@@ -276,3 +276,92 @@ fn target_role_rotation_through_the_timelock() {
     t.wait(MIN_STANDARD_DELAY);
     assert!(t.tl.try_execute(&late).is_err());
 }
+
+// ------------------------------------------------------------------ pre-beta hardening (docs/PREBETA-REVIEW.md)
+
+#[test]
+fn queue_rejects_more_than_sixteen_args() {
+    let t = setup();
+    t.env.mock_all_auths();
+    let mut args = soroban_sdk::Vec::new(&t.env);
+    for i in 0..MAX_ARGS {
+        args.push_back(i.into_val(&t.env));
+    }
+    let f = Symbol::new(&t.env, "set_params");
+    t.tl.queue(&t.reg.address, &f, &args); // exactly 16 is fine
+    args.push_back(0u32.into_val(&t.env));
+    assert_eq!(
+        t.tl.try_queue(&t.reg.address, &f, &args).err(),
+        Some(Ok(Error::TooManyArgs))
+    );
+}
+
+#[test]
+fn grace_window_boundaries_are_inclusive() {
+    let t = setup();
+    let id = t.queue_set_params(2_000 * USDC);
+    t.wait(MIN_STANDARD_DELAY + GRACE_PERIOD);
+    t.tl.execute(&id); // eta + grace is still executable
+    let id2 = t.queue_set_params(3_000 * USDC);
+    t.wait(MIN_STANDARD_DELAY + GRACE_PERIOD + 1);
+    assert_eq!(t.tl.try_execute(&id2).err(), Some(Ok(Error::Expired)));
+    t.env.mock_all_auths();
+    t.tl.cancel(&id2); // expired ops can be cleaned up
+    assert_eq!(t.tl.try_operation(&id2).err(), Some(Ok(Error::NotFound)));
+    assert_eq!(t.tl.try_cancel(&id2).err(), Some(Ok(Error::NotFound)));
+}
+
+#[test]
+fn self_calls_with_bad_arguments_revert_and_stay_queued() {
+    let t = setup();
+    t.env.mock_all_auths();
+    let me = t.tl.address.clone();
+    // Wrong arity: BadSelfCall.
+    let id = t.tl.queue(
+        &me,
+        &Symbol::new(&t.env, "set_delays"),
+        &vec![&t.env, (3 * DAY).into_val(&t.env)],
+    );
+    // Wrong type for set_admin.
+    let id2 = t.tl.queue(
+        &me,
+        &Symbol::new(&t.env, "set_admin"),
+        &vec![&t.env, 5u32.into_val(&t.env)],
+    );
+    // Upgrade delay applies to set_admin even on itself.
+    assert_eq!(
+        t.tl.operation(&id2).eta,
+        t.env.ledger().timestamp() + MIN_UPGRADE_DELAY
+    );
+    t.env.set_auths(&[]);
+    t.wait(MIN_UPGRADE_DELAY);
+    assert_eq!(t.tl.try_execute(&id).err(), Some(Ok(Error::BadSelfCall)));
+    assert_eq!(t.tl.try_execute(&id2).err(), Some(Ok(Error::BadSelfCall)));
+    assert!(
+        t.tl.try_operation(&id).is_ok(),
+        "still queued after the revert"
+    );
+    assert_eq!(t.tl.config().admin, t.admin);
+}
+
+/// PB-09. The delay is chosen by function name only: `upgrade` and `set_admin` wait the
+/// upgrade delay, everything else 48h. `NectarPool.set_adapter` is as powerful as an upgrade
+/// for up to (1 − adapter_buffer_bps) of pool cash, because `supply_to_adapter` is
+/// permissionless and sends cash to whatever adapter is set. It waits only 48h.
+#[test]
+#[ignore = "PB-09 (low): fund-routing setters such as pool.set_adapter get the 48h delay, not the upgrade delay"]
+fn pb09_set_adapter_waits_the_upgrade_delay() {
+    let t = setup();
+    t.env.mock_all_auths();
+    let pool = Address::generate(&t.env);
+    let id = t.tl.queue(
+        &pool,
+        &Symbol::new(&t.env, "set_adapter"),
+        &vec![&t.env, Some(Address::generate(&t.env)).into_val(&t.env)],
+    );
+    assert!(
+        t.tl.operation(&id).eta >= t.env.ledger().timestamp() + t.tl.config().upgrade_delay,
+        "set_adapter waits only {}s",
+        t.tl.operation(&id).eta - t.env.ledger().timestamp()
+    );
+}

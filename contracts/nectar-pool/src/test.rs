@@ -2030,3 +2030,6 @@ fn last_junior_can_exit_past_orphaned_senior_dust() {
     t.pool.junior_redeem(&j, &t.pool.junior_balance(&j));
     assert_eq!(t.pool.junior_total_supply(), 0);
 }
+
+#[path = "test_prebeta.rs"]
+mod prebeta;

@@ -254,3 +254,102 @@ fn role_rotation_is_admin_only() {
     assert!(t.reg.try_set_admin(&t.admin).is_err());
     assert!(t.reg.try_set_guardian(&t.guardian).is_err());
 }
+
+// ------------------------------------------------------------------ pre-beta hardening (docs/PREBETA-REVIEW.md)
+
+#[test]
+fn add_bond_rejects_non_positive_and_withdraw_needs_unbonding() {
+    let t = setup();
+    let o = t.op(2_000);
+    t.reg.register(&o, &t.name(), &(1_000 * USDC));
+    assert_eq!(t.reg.try_add_bond(&o, &0), Err(Ok(Error::InvalidAmount)));
+    assert_eq!(t.reg.try_add_bond(&o, &-1), Err(Ok(Error::InvalidAmount)));
+    assert_eq!(t.reg.try_withdraw_bond(&o), Err(Ok(Error::NotUnbonding)));
+    t.reg.deactivate(&o);
+    assert_eq!(t.reg.try_withdraw_bond(&o), Err(Ok(Error::NotUnbonding)));
+    let stranger = Address::generate(&t.env);
+    assert_eq!(
+        t.reg.try_add_bond(&stranger, &USDC),
+        Err(Ok(Error::NotRegistered))
+    );
+    assert_eq!(
+        t.reg.try_request_exit(&stranger),
+        Err(Ok(Error::NotRegistered))
+    );
+    assert_eq!(
+        t.reg.try_deactivate(&stranger),
+        Err(Ok(Error::NotRegistered))
+    );
+}
+
+#[test]
+fn unbonding_operator_cannot_be_reactivated_by_the_guardian() {
+    let t = setup();
+    let o = t.op(1_000);
+    t.reg.register(&o, &t.name(), &(1_000 * USDC));
+    t.reg.deactivate(&o);
+    t.reg.request_exit(&o);
+    t.reg.reactivate(&o); // no-op: status stays Unbonding
+    assert_eq!(t.reg.operator(&o).status, Status::Unbonding);
+    assert!(!t.reg.is_active(&o));
+    t.wait(WEEK);
+    assert_eq!(t.reg.withdraw_bond(&o), 1_000 * USDC);
+    // Can register again after a full exit.
+    t.mint.mint(&o, &(1_000 * USDC));
+    t.reg.register(&o, &t.name(), &(1_000 * USDC));
+    assert!(t.reg.is_active(&o));
+}
+
+#[test]
+fn telemetry_for_unknown_operator_fails() {
+    // The pool calls record_execution after a successful run; an unregistered operator makes
+    // the whole execute revert (is_active is checked first in the same transaction).
+    let t = setup();
+    let pool = Address::generate(&t.env);
+    t.reg.set_pool(&pool);
+    let ghost = Address::generate(&t.env);
+    assert_eq!(
+        t.reg.try_record_execution(&ghost, &true, &1, &0),
+        Err(Ok(Error::NotRegistered))
+    );
+}
+
+/// Stress: the operator list is one persistent `Vec<Address>`. At the 256 cap, registering or
+/// exiting rewrites the whole list; check it stays far inside mainnet write limits.
+/// Note (PB-13, info): registration is permissionless, so 256 bonded Sybils (256 × min_bond,
+/// refundable) can lock out new operators until they exit.
+#[test]
+fn stress_operator_list_at_cap() {
+    let t = setup();
+    t.env.cost_estimate().budget().reset_unlimited();
+    let mut ops = std::vec::Vec::new();
+    for _ in 0..MAX_OPERATORS {
+        let o = t.op(1_000);
+        t.reg.register(&o, &t.name(), &(1_000 * USDC));
+        ops.push(o);
+    }
+    let reg_last = t.env.cost_estimate().resources();
+    let late = t.op(1_000);
+    assert_eq!(
+        t.reg.try_register(&late, &t.name(), &(1_000 * USDC)),
+        Err(Ok(Error::TooManyOperators))
+    );
+    assert_eq!(t.reg.operators().len(), MAX_OPERATORS);
+    // Exit the first operator: the full list is rewritten.
+    t.reg.request_exit(&ops[0]);
+    t.wait(WEEK);
+    t.reg.withdraw_bond(&ops[0]);
+    let exit = t.env.cost_estimate().resources();
+    assert_eq!(t.reg.operators().len(), MAX_OPERATORS - 1);
+    t.reg.register(&late, &t.name(), &(1_000 * USDC));
+    // Mainnet: 132,096 write bytes, 400M instructions per transaction.
+    assert!(reg_last.write_bytes < 32_000, "{reg_last:?}");
+    assert!(exit.write_bytes < 32_000, "{exit:?}");
+    std::println!(
+        "register #256: {} insns, {} write bytes; withdraw_bond at 256: {} insns, {} write bytes",
+        reg_last.instructions,
+        reg_last.write_bytes,
+        exit.instructions,
+        exit.write_bytes
+    );
+}

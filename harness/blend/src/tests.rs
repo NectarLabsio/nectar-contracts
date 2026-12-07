@@ -410,3 +410,6 @@ fn house_line_liquidation_end_to_end_on_real_blend() {
     assert!(usdc.balance(&pool_id) >= nectar.obligations());
     let _: Vec<Address> = reg.operators();
 }
+
+#[path = "budget.rs"]
+mod budget;

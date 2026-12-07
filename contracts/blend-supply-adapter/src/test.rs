@@ -351,3 +351,49 @@ fn admin_rotation_is_admin_only() {
     t.env.set_auths(&[]);
     assert!(t.ad.try_set_admin(&old).is_err());
 }
+
+// ------------------------------------------------------------------ pre-beta hardening (docs/PREBETA-REVIEW.md)
+
+#[test]
+fn absurd_b_rate_is_an_error_not_a_panic() {
+    let t = setup();
+    t.supply(1_000 * USDC).unwrap();
+    t.blend.set_b_rate(&(i128::MAX / 1_000));
+    // Supply and withdraw report MathOverflow; the pool's try-calls turn that into Illiquid.
+    t.usdc.transfer(&t.pool, &t.ad.address, &USDC);
+    assert_eq!(t.ad.try_supply(&USDC), Err(Ok(Error::MathOverflow)));
+    assert_eq!(
+        t.ad.try_withdraw_liquid(&t.pool, &USDC),
+        Err(Ok(Error::MathOverflow))
+    );
+    // Views degrade to 0 instead of reverting.
+    assert_eq!(t.ad.total_managed_assets(), 0);
+    assert_eq!(t.ad.liquid_assets(), 0);
+}
+
+#[test]
+fn non_positive_withdraw_sends_nothing() {
+    let t = setup();
+    t.supply(1_000 * USDC).unwrap();
+    let before = t.usdc.balance(&t.pool);
+    assert_eq!(t.ad.withdraw_liquid(&t.pool, &0), 0);
+    assert_eq!(t.ad.withdraw_liquid(&t.pool, &-5), 0);
+    assert_eq!(t.usdc.balance(&t.pool), before);
+}
+
+#[test]
+fn donations_count_toward_the_cap_and_come_back_to_the_pool() {
+    // Idle USDC sent to the adapter by anyone counts toward `cap` (a donor can fill the cap,
+    // which only blocks further supply) and is returned to the pool first on withdrawal.
+    let t = setup();
+    let donor = Address::generate(&t.env);
+    t.mint.mint(&donor, &(9_500 * USDC));
+    t.usdc.transfer(&donor, &t.ad.address, &(9_500 * USDC));
+    assert_eq!(t.supply(501 * USDC), Err(Error::CapExceeded));
+    let before = t.usdc.balance(&t.pool);
+    assert_eq!(
+        t.ad.withdraw_liquid(&t.pool, &(20_000 * USDC)),
+        10_001 * USDC
+    );
+    assert_eq!(t.usdc.balance(&t.pool), before + 10_001 * USDC);
+}
