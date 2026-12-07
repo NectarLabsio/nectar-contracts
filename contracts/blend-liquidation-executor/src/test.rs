@@ -408,3 +408,176 @@ fn admin_rotation_is_admin_only() {
     t.env.set_auths(&[]);
     assert!(t.ex.try_set_admin(&old).is_err());
 }
+
+// ------------------------------------------------------------------ pre-beta hardening (docs/PREBETA-REVIEW.md)
+
+impl T<'_> {
+    /// Call `run` directly as the pool (auth mocked) after funding the executor, so the exact
+    /// error code is visible (the MockPool path only reports success/failure).
+    fn run_direct(&self, amount: i128, p: &FillParams) -> Result<(), Error> {
+        StellarAssetClient::new(&self.env, &self.usdc.address).mint(&self.ex.address, &amount);
+        match self.ex.try_run(
+            &self.pool.address,
+            &1,
+            &amount,
+            &p.clone().to_xdr(&self.env),
+        ) {
+            Ok(Ok(())) => Ok(()),
+            Err(Ok(e)) => Err(e),
+            o => panic!("{o:?}"),
+        }
+    }
+    fn fill(&self) -> FillParams {
+        FillParams {
+            blend_pool: self.blend.address.clone(),
+            user: self.user.clone(),
+            fill_pct: 100,
+            collateral: self.xlm.address.clone(),
+            repay: 1_000 * U,
+            deadline: self.env.ledger().timestamp() + 60,
+        }
+    }
+}
+
+#[test]
+fn run_error_codes_are_exact() {
+    let t = setup();
+    let mut p = t.fill();
+    p.fill_pct = 0;
+    assert_eq!(t.run_direct(1_000 * U, &p), Err(Error::InvalidParams));
+    p.fill_pct = 101;
+    assert_eq!(t.run_direct(1_000 * U, &p), Err(Error::InvalidParams));
+    let mut p = t.fill();
+    p.repay = 0;
+    assert_eq!(t.run_direct(1_000 * U, &p), Err(Error::InvalidParams));
+    p.repay = 1_000 * U + 1;
+    assert_eq!(t.run_direct(1_000 * U, &p), Err(Error::InvalidParams));
+    let mut p = t.fill();
+    p.deadline = t.env.ledger().timestamp() - 1;
+    assert_eq!(t.run_direct(1_000 * U, &p), Err(Error::InvalidParams));
+    let garbage = soroban_sdk::Bytes::from_array(&t.env, &[0, 1, 2]);
+    // Malformed XDR traps in the host before `map_err` can turn it into InvalidParams; the run
+    // still reverts, only the error code differs from the one the code intends.
+    assert!(matches!(
+        t.ex.try_run(&t.pool.address, &1, &U, &garbage),
+        Err(Err(_))
+    ));
+    let mut p = t.fill();
+    p.blend_pool = Address::generate(&t.env);
+    assert_eq!(t.run_direct(1_000 * U, &p), Err(Error::PoolNotAllowed));
+    let mut p = t.fill();
+    p.collateral = Address::generate(&t.env);
+    assert_eq!(t.run_direct(1_000 * U, &p), Err(Error::NoRoute));
+}
+
+#[test]
+fn oracle_failures_are_exact_after_the_fill() {
+    let t = setup();
+    t.env
+        .ledger()
+        .set_timestamp(t.env.ledger().timestamp() + 601);
+    let p = t.fill();
+    assert_eq!(t.run_direct(1_000 * U, &p), Err(Error::OracleUnavailable));
+    t.oracle.set(&t.xlm_asset, &-1, &t.env.ledger().timestamp());
+    assert_eq!(
+        t.run_direct(1_000 * U, &t.fill()),
+        Err(Error::OracleUnavailable)
+    );
+    // A price large enough to overflow qty × price × (1 − slippage) fails closed.
+    t.oracle
+        .set(&t.xlm_asset, &10i128.pow(28), &t.env.ledger().timestamp());
+    assert_eq!(t.run_direct(1_000 * U, &t.fill()), Err(Error::MathOverflow));
+}
+
+#[test]
+fn route_staleness_bounds() {
+    let t = setup();
+    let mut r = Route {
+        router: t.router.address.clone(),
+        oracle_asset: t.xlm_asset.clone(),
+        max_slippage_bps: 1_000,
+        max_staleness_secs: 0,
+    };
+    assert_eq!(
+        t.ex.try_set_route(&t.xlm.address, &r),
+        Err(Ok(Error::InvalidConfig))
+    );
+    r.max_staleness_secs = 3_601;
+    assert_eq!(
+        t.ex.try_set_route(&t.xlm.address, &r),
+        Err(Ok(Error::InvalidConfig))
+    );
+    r.max_staleness_secs = 3_600;
+    t.ex.set_route(&t.xlm.address, &r); // ceilings accepted
+    let mut eight = Vec::new(&t.env);
+    for _ in 0..8 {
+        eight.push_back(Address::generate(&t.env));
+    }
+    t.ex.set_blend_pools(&eight);
+}
+
+#[test]
+fn donated_usdc_is_swept_to_the_pool_as_profit() {
+    // The executor returns its whole USDC balance, so USDC sent to it between runs shows up in
+    // the next run as execution profit (operator earns keeper_bps of it). Gift only; documented.
+    let t = setup();
+    let donor = Address::generate(&t.env);
+    StellarAssetClient::new(&t.env, &t.usdc.address).mint(&donor, &(5 * U));
+    t.usdc.transfer(&donor, &t.ex.address, &(5 * U));
+    let before = t.usdc.balance(&t.pool.address);
+    assert!(t.run(1_000 * U, &t.params(100, 1_000 * U)));
+    assert_eq!(t.usdc.balance(&t.pool.address), before + 190 * U + 5 * U);
+}
+
+/// PB-02 (executor side). `run` ignores `line_id`: nothing binds `FillParams.collateral` or
+/// `FillParams.blend_pool` to the line's `collateral`/`market`. With `collateral = USDC` the
+/// route and the Reflector floor are skipped entirely, and the auction lot's real collateral
+/// is left in the executor's Blend position. Here the oracle is stale (a routed collateral
+/// would revert) yet the run succeeds.
+#[test]
+#[ignore = "PB-02 (low): executor does not bind FillParams to the line; collateral=USDC skips the oracle floor"]
+fn pb02_run_refuses_collateral_without_a_route() {
+    let t = setup();
+    // XLM price stale.
+    t.env
+        .ledger()
+        .set_timestamp(t.env.ledger().timestamp() + 3_601);
+    // A USDC-collateral auction (lot 1,010 USDC for a 1,000 USDC bid).
+    let u2 = Address::generate(&t.env);
+    StellarAssetClient::new(&t.env, &t.usdc.address).mint(&t.blend.address, &(2_000 * U));
+    t.blend
+        .set_auction(&u2, &t.usdc.address, &(1_010 * U), &(1_000 * U));
+    let mut p = t.fill();
+    p.user = u2;
+    p.collateral = t.usdc.address.clone();
+    assert_eq!(
+        t.run_direct(1_000 * U, &p),
+        Err(Error::NoRoute),
+        "no route and no oracle check for collateral = USDC"
+    );
+}
+
+/// PB-08 (executor side): route and pool-list changes publish no event.
+#[test]
+#[ignore = "PB-08 (info): executor set_route/remove_route/set_blend_pools emit no event"]
+fn pb08_set_route_emits_an_event() {
+    use soroban_sdk::testutils::Events as _;
+    let t = setup();
+    t.ex.set_route(
+        &t.xlm.address,
+        &Route {
+            router: t.router.address.clone(),
+            oracle_asset: t.xlm_asset.clone(),
+            max_slippage_bps: 100,
+            max_staleness_secs: 600,
+        },
+    );
+    let n = t
+        .env
+        .events()
+        .all()
+        .filter_by_contract(&t.ex.address)
+        .events()
+        .len();
+    assert!(n >= 1, "set_route published {n} events");
+}
