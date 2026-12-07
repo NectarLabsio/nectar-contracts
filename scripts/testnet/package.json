@@ -6,7 +6,9 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "deploy": "node deploy.mjs",
-    "e2e": "node e2e.mjs"
+    "e2e": "node e2e.mjs",
+    "stress": "node stress.mjs",
+    "report": "node report.mjs"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "17.4.0"

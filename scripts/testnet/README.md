@@ -7,7 +7,11 @@ cd scripts/testnet
 npm ci
 npm run deploy   # → deployments/testnet.json
 npm run e2e      # → deployments/testnet-e2e.json (about 25 minutes: the Blend auction matures over 200 ledgers)
+npm run stress   # → deployments/testnet-stress.json (about 3 hours: two 1h cooldowns between phases)
+npm run report   # → docs/TESTNET.md
 ```
+
+`stress.mjs` creates up to 50 funded accounts and runs concurrent deposits and withdrawals, every limit and cap at its exact boundary, the execute guards, pause, breaker, adapter buffer and illiquidity cases, and real liquidations through the house line. It records each operation's outcome, error code, fee charged, simulated resources and confirmation latency. Anything that moves an oracle price, the router rate, the pause flag or the breaker runs under the shared mutex directory `/Volumes/nectarlabs-ws/testnet.lock` (override with `NECTAR_TESTNET_LOCK`), and prices are restored to USDC 1.00 / XLM 0.12 before the lock is released. `--only phase1|phase2` stops after a phase; re-running resumes.
 
 Both scripts are idempotent and resumable. Contracts sit at deterministic addresses (deployer + salt), and finished steps are recorded in the JSON files, so a re-run picks up where it stopped.
 

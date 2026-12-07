@@ -1,0 +1,13 @@
+{
+  "name": "nectar-mainnet-scripts",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dry-run": "node deploy-beta.mjs"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "17.4.0"
+  }
+}

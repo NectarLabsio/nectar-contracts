@@ -1,0 +1,180 @@
+{
+  "mode": "dry-run",
+  "at": "2026-12-07T19:32:12.244Z",
+  "rpc": "https://mainnet.sorobanrpc.com",
+  "deployer": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+  "stand_in_deployer": true,
+  "problems": [
+    "NECTAR_MAINNET_CONFIG not set: deployer / admin multisig / guardian multisig unknown (dry run uses a stand-in source)"
+  ],
+  "steps": [
+    {
+      "label": "upload nectar_pool",
+      "kind": "upload",
+      "status": "simulated",
+      "min_resource_fee": "690714433"
+    },
+    {
+      "label": "upload operator_registry",
+      "kind": "upload",
+      "status": "simulated",
+      "min_resource_fee": "180807952"
+    },
+    {
+      "label": "upload timelock",
+      "kind": "upload",
+      "status": "simulated",
+      "min_resource_fee": "108753956"
+    },
+    {
+      "label": "upload blend_liquidation_executor",
+      "kind": "upload",
+      "status": "simulated",
+      "min_resource_fee": "217333785"
+    },
+    {
+      "label": "timelock",
+      "kind": "deploy",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "operator-registry",
+      "kind": "deploy",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "nectar-pool",
+      "kind": "deploy",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "blend-liquidation-executor",
+      "kind": "deploy",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "registry.set_pool",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "pool.set_registry",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "pool.set_oracles",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "pool.set_collateral(XLM)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "pool.set_collateral_cap(XLM)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "executor.set_route(XLM)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "nectar_pool.set_admin(Timelock)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "operator_registry.set_admin(Timelock)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "blend_liquidation_executor.set_admin(Timelock)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    }
+  ],
+  "external": {
+    "addresses": {
+      "reflector_external": "CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN",
+      "reflector_dex": "CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M",
+      "blend_pool_factory_v2": "CDSYOAVXFY7SM5S64IZPPPYB4GVGGLMQVFREPSQQEZVIWXX5R23G4QSU",
+      "blend_pool": "CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD",
+      "soroswap_router": "CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH"
+    },
+    "usdc_sac": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+    "xlm_sac": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+    "checks": {
+      "usdc": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+      "xlm": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+      "reflector_external": {
+        "decimals": 14,
+        "resolution": 300,
+        "xlm_price": "12313008808487",
+        "age_secs": "133"
+      },
+      "reflector_dex": {
+        "decimals": 14,
+        "resolution": 300,
+        "xlm_price": "12306880250106",
+        "age_secs": "133"
+      },
+      "blend_usdc_reserve_index": 1,
+      "blend_xlm_reserve_index": 0,
+      "blend_pool_oracle": "CCVTVW2CVA7JLH4ROQGP3CU4T3EXVCK66AZGSM4MUQPXAI4QHCZPOATS",
+      "blend_pool_status": 3,
+      "soroswap_quote_1_xlm": "1223644",
+      "soroswap_xlm_usdc_pair": "CAM7DY53G63XA4AJRS24Z6VFYAFSSF76C3RZ45BE5YU3FQS5255OOABP"
+    }
+  },
+  "beta_invariants": {
+    "adapter": "none (not deployed, set_adapter never called)",
+    "adapter_buffer_bps": 10000,
+    "senior_cap": "20000 USDC",
+    "junior_cap": "5000 USDC",
+    "house_line": "5000 / 1000 via Timelock (ADR 0005)"
+  },
+  "contracts": {
+    "timelock": "CDUZA6B2W6KPLHMSTQ5RJAFTSKH5454GLR7XNC2O5DRUXRGTEX4HS6ZM",
+    "operator_registry": "CA77V5W6JID4KIP2BDQPM3EYS3VQQ6VESW72V4M2CMXKBV7STYDOIZ7A",
+    "pool": "CC76MIDJZYWIVAIXXJ3BL2A7ABHGCXJ2X6T5X62BGTRUFXTEN6RB2RB2",
+    "blend_liquidation_executor": "CDQPRQHDSF5UREKWEL4YCIXSA3FTZNZO3OZ5H2Y77AJAGYYFT5PYWLH3"
+  },
+  "pool_config": {
+    "usdc": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+    "admin": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    "guardian": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    "senior_cap": "200000000000",
+    "junior_cap": "50000000000",
+    "senior_daily_limit": "100000000000",
+    "cooldown_secs": "3600",
+    "min_coverage_bps": "1000",
+    "min_junior_ratio_bps": "1000",
+    "fee_base_bps": "0",
+    "fee_premium_bps": "1500",
+    "fee_discount_bps": "1000",
+    "keeper_bps": "1000",
+    "junior_weight": "3",
+    "capacity_bps": "10000",
+    "premium_grace_secs": "86400",
+    "adapter_buffer_bps": "10000"
+  },
+  "simulated_resource_fee_stroops": "1197610126"
+}
