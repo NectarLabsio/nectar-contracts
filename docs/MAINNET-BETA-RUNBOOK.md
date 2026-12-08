@@ -63,7 +63,7 @@ The script checks the multisig thresholds and signer weights on Horizon and refu
 ### Build and freeze
 
 ```bash
-git checkout audit-freeze-v2          # or the post-audit tag that replaces it
+git checkout audit-freeze-v2          # the frozen WASM the auditors receive
 stellar contract build
 shasum -a 256 target/wasm32v1-none/release/{nectar_pool,operator_registry,timelock,blend_supply_adapter,blend_liquidation_executor}.wasm
 ```
@@ -72,7 +72,8 @@ The hashes must equal the table in `FREEZE-NOTE.md`. The script checks this firs
 
 ### Gates before submission
 
-- [ ] Audit report received; every finding fixed or accepted in writing; the freeze note updated to the fixed hashes.
+- [ ] Internal pre-beta review ([PREBETA-REVIEW.md](./PREBETA-REVIEW.md)) complete. Every open finding is removed or bounded by the beta configuration: no adapter, 100% buffer, tight caps (ADR 0006).
+- [ ] Audit request filed. The private beta runs **before** the audit (ADR 0006). The audit report and fix review gate raising the caps, enabling Blend (§8) and any public launch, not this deployment.
 - [ ] Testnet stress and end-to-end runs green on the exact WASM being deployed ([TESTNET.md](./TESTNET.md)).
 - [ ] Dry run clean except for the steps that can't be simulated before upload (below).
 - [ ] Kunal's explicit go-ahead for this deployment (that is what `--i-have-confirmation` stands for).
