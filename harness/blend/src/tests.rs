@@ -288,16 +288,24 @@ fn supply_adapter_earns_and_exits_on_real_blend() {
 
 #[test]
 fn house_line_liquidation_end_to_end_on_real_blend() {
-    house_line_e2e(false);
+    house_line_e2e(false, false);
 }
 
 /// Same liquidation, selling through AquariusRouterShim into an Aquarius-style pool (contracts #51).
 #[test]
 fn house_line_liquidation_through_aquarius_shim() {
-    house_line_e2e(true);
+    house_line_e2e(true, false);
 }
 
-fn house_line_e2e(aquarius: bool) {
+/// Mainnet Blend v2 Fixed reports status 3 (on ice). Status > 1 blocks borrows and auction
+/// deletion only; fill, repay and collateral withdrawal still work. Admin on-ice (2) obeys the
+/// same rule and is the status an admin can set in the harness.
+#[test]
+fn house_line_liquidation_with_blend_on_ice() {
+    house_line_e2e(true, true);
+}
+
+fn house_line_e2e(aquarius: bool, on_ice: bool) {
     let w = world();
     let env = &w.env;
     let usdc = TokenClient::new(env, &w.usdc);
@@ -424,6 +432,11 @@ fn house_line_e2e(aquarius: bool) {
     // --- A Blend borrower goes underwater: XLM 0.12 → 0.09.
     let user = w.borrower();
     w.advance(10, 0_0900000);
+    if on_ice {
+        env.cost_estimate().budget().reset_unlimited();
+        w.blend.set_status(&2);
+        assert_eq!(w.blend.get_config().status, 2);
+    }
     env.cost_estimate().budget().reset_unlimited();
     let mut pct = 100u32;
     let auction = loop {
