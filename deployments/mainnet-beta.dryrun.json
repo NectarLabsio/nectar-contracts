@@ -1,7 +1,7 @@
 {
   "mode": "dry-run",
-  "at": "2026-12-07T19:32:12.244Z",
-  "rpc": "https://mainnet.sorobanrpc.com",
+  "at": "2026-12-10T10:23:05.077Z",
+  "rpc": "https://rpc.lightsail.network",
   "deployer": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
   "stand_in_deployer": true,
   "problems": [
@@ -33,6 +33,12 @@
       "min_resource_fee": "217333785"
     },
     {
+      "label": "upload aquarius_router_shim",
+      "kind": "upload",
+      "status": "simulated",
+      "min_resource_fee": "124020890"
+    },
+    {
       "label": "timelock",
       "kind": "deploy",
       "status": "not simulatable yet",
@@ -53,6 +59,18 @@
     {
       "label": "blend-liquidation-executor",
       "kind": "deploy",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "aquarius-router-shim",
+      "kind": "deploy",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "shim.set_venue(XLM→USDC)",
+      "kind": "call",
       "status": "not simulatable yet",
       "error": "HostError: Error(Storage, MissingValue)"
     },
@@ -109,6 +127,12 @@
       "kind": "call",
       "status": "not simulatable yet",
       "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "aquarius_router_shim.set_admin(Timelock)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
     }
   ],
   "external": {
@@ -117,7 +141,8 @@
       "reflector_dex": "CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M",
       "blend_pool_factory_v2": "CDSYOAVXFY7SM5S64IZPPPYB4GVGGLMQVFREPSQQEZVIWXX5R23G4QSU",
       "blend_pool": "CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD",
-      "soroswap_router": "CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH"
+      "soroswap_router": "CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH",
+      "aquarius_xlm_usdc_pool": "CBBMQBNHB2FYVZYV7VNHOJHUMTFJLR4PUMRVQYNW6RHIKZO2NQMIBUCV"
     },
     "usdc_sac": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
     "xlm_sac": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
@@ -127,21 +152,25 @@
       "reflector_external": {
         "decimals": 14,
         "resolution": 300,
-        "xlm_price": "12313008808487",
-        "age_secs": "133"
+        "xlm_price": "12029376835401",
+        "age_secs": "186"
       },
       "reflector_dex": {
         "decimals": 14,
         "resolution": 300,
-        "xlm_price": "12306880250106",
-        "age_secs": "133"
+        "xlm_price": "12028385603400",
+        "age_secs": "186"
       },
       "blend_usdc_reserve_index": 1,
       "blend_xlm_reserve_index": 0,
       "blend_pool_oracle": "CCVTVW2CVA7JLH4ROQGP3CU4T3EXVCK66AZGSM4MUQPXAI4QHCZPOATS",
       "blend_pool_status": 3,
-      "soroswap_quote_1_xlm": "1223644",
-      "soroswap_xlm_usdc_pair": "CAM7DY53G63XA4AJRS24Z6VFYAFSSF76C3RZ45BE5YU3FQS5255OOABP"
+      "soroswap_quote_1_xlm": "1198965",
+      "soroswap_xlm_usdc_pair": "CAM7DY53G63XA4AJRS24Z6VFYAFSSF76C3RZ45BE5YU3FQS5255OOABP",
+      "aquarius_quote_1_xlm": "1201293",
+      "aquarius_sell_xlm": "8324",
+      "aquarius_impact_bps": "3",
+      "soroswap_impact_bps": "4689"
     }
   },
   "beta_invariants": {
@@ -155,7 +184,8 @@
     "timelock": "CDUZA6B2W6KPLHMSTQ5RJAFTSKH5454GLR7XNC2O5DRUXRGTEX4HS6ZM",
     "operator_registry": "CA77V5W6JID4KIP2BDQPM3EYS3VQQ6VESW72V4M2CMXKBV7STYDOIZ7A",
     "pool": "CC76MIDJZYWIVAIXXJ3BL2A7ABHGCXJ2X6T5X62BGTRUFXTEN6RB2RB2",
-    "blend_liquidation_executor": "CDQPRQHDSF5UREKWEL4YCIXSA3FTZNZO3OZ5H2Y77AJAGYYFT5PYWLH3"
+    "blend_liquidation_executor": "CDQPRQHDSF5UREKWEL4YCIXSA3FTZNZO3OZ5H2Y77AJAGYYFT5PYWLH3",
+    "aquarius_router_shim": "CBNB3FKMG74LGQQU5VNIRUN7TC7OES3BO3QYPXWDGBMM7GXDEWX4QV3S"
   },
   "pool_config": {
     "usdc": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
@@ -176,5 +206,5 @@
     "premium_grace_secs": "86400",
     "adapter_buffer_bps": "10000"
   },
-  "simulated_resource_fee_stroops": "1197610126"
+  "simulated_resource_fee_stroops": "1321631016"
 }

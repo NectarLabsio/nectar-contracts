@@ -17,3 +17,4 @@ nectar-pool = { path = "../../contracts/nectar-pool" }
 operator-registry = { path = "../../contracts/operator-registry" }
 blend-supply-adapter = { path = "../../contracts/blend-supply-adapter" }
 blend-liquidation-executor = { path = "../../contracts/blend-liquidation-executor" }
+aquarius-router-shim = { path = "../../contracts/aquarius-router-shim" }

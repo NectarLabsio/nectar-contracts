@@ -1,6 +1,8 @@
 # Mainnet scripts (private beta)
 
-`deploy-beta.mjs` deploys Nectar v2 to Stellar mainnet with the private-beta ("tight") parameters. It follows the same order as `scripts/testnet/deploy.mjs` (SPEC §4, "Deploy order") but uses the real Circle USDC, Reflector, Blend v2 and Soroswap contracts, and it does not create the house line (ADR 0005).
+`deploy-beta.mjs` deploys Nectar v2 to Stellar mainnet with the private-beta ("tight") parameters. It follows the same order as `scripts/testnet/deploy.mjs` (SPEC §4, "Deploy order") but uses the real Circle USDC, Reflector, Blend v2 and Aquarius contracts, and it does not create the house line (ADR 0005).
+
+Collateral is sold through `AquariusRouterShim` (contracts #51), deployed by the script. Soroswap's mainnet XLM/USDC pair is too thin for liquidation sizes. The shim is not part of `audit-freeze-v2`; the script checks its WASM against a hash pinned in `deploy-beta.mjs` (`SHIM_SHA256`).
 
 **The beta has no Blend supply exposure.** BlendSupplyAdapter is not deployed and `set_adapter` is never called, so the pool's adapter stays `None` and `supply_to_adapter` fails with `NotConfigured` (#15) for everyone. As a second layer the beta config sets `adapter_buffer_bps = 10000` (the launch value is 2000). Reason: PB-01 (juniors can exit ahead of an adapter write-down); this also removes PB-04 and PB-09. The script refuses to run if its plan contains an adapter deployment, `set_adapter` or `create_line`, or if the buffer or caps differ from the beta values. Blend is still used for liquidations: the executor fills Blend v2 auctions.
 
@@ -44,7 +46,8 @@ Without `NECTAR_MAINNET_CONFIG`, the dry run simulates from a stand-in source (t
 | Reflector Stellar DEX | `CALI2BYU…LE6M` | same page | same, with `lastprice(Stellar(XLM SAC))` |
 | Blend v2 pool (Fixed V2) | `CAJJZSGM…BXBD` | blend-capital/blend-utils `mainnet.contracts.json` | `poolFactoryV2.is_pool(pool)` = true; USDC and XLM reserves exist and are enabled |
 | Blend v2 pool factory | `CDSYOAVX…4QSU` | same file | used for the check above |
-| Soroswap router | `CAG5LRYQ…JDDH` | soroswap/core `public/mainnet.contracts.json` | `router_get_amounts_out(1 XLM, [XLM, USDC])` returns a quote |
+| Aquarius XLM/USDC pool | `CBBMQBNH…BUCV` (override: `NECTAR_AQUARIUS_POOL`) | Aquarius router `get_pools([XLM, USDC])` | `get_tokens` holds XLM and USDC; selling one per-execution cap of XLM moves `estimate_swap` by ≤ 50 bps vs a 1 XLM quote |
+| Soroswap router | `CAG5LRYQ…JDDH` | soroswap/core `public/mainnet.contracts.json` | reported for comparison only (price impact of the same sale) |
 
 Setting any of them to `null` in `EXTERNAL` makes the script refuse to run.
 

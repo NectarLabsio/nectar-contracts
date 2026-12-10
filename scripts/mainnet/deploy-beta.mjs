@@ -72,9 +72,18 @@ const EXTERNAL = {
   // github.com/blend-capital/blend-utils mainnet.contracts.json: poolFactoryV2 and FixedV2
   blend_pool_factory_v2: 'CDSYOAVXFY7SM5S64IZPPPYB4GVGGLMQVFREPSQQEZVIWXX5R23G4QSU',
   blend_pool: process.env.NECTAR_BLEND_POOL ?? 'CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD',
-  // github.com/soroswap/core public/mainnet.contracts.json: router
+  // github.com/soroswap/core public/mainnet.contracts.json: router. Reported for comparison only:
+  // its XLM/USDC pair is too thin to sell liquidation collateral (contracts #51).
   soroswap_router: 'CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH',
+  // Aquarius XLM/USDC concentrated pool (router CBQDHNBF… get_pools([XLM, USDC])). The executor
+  // sells XLM here through AquariusRouterShim. The script re-checks tokens and depth on chain.
+  aquarius_xlm_usdc_pool: process.env.NECTAR_AQUARIUS_POOL ?? 'CBBMQBNHB2FYVZYV7VNHOJHUMTFJLR4PUMRVQYNW6RHIKZO2NQMIBUCV',
 };
+// AquariusRouterShim is not part of audit-freeze-v2 (contracts #51). Its build is pinned here instead.
+const SHIM = 'aquarius_router_shim';
+const SHIM_SHA256 = '58290dc1c1aa7611404c50d651af1571d2c4383494d0992a7e28519b3670c1fb';
+// Price impact allowed for selling one per-execution cap of XLM on the Aquarius pool.
+const MAX_ROUTE_IMPACT_BPS = 50n;
 
 // ------------------------------------------------------------------ beta parameters ("tight")
 
@@ -131,6 +140,13 @@ function verifyFreeze() {
     process.exit(3);
   }
   log(`WASM freeze check: ${CORE.length}/${CORE.length} match FREEZE-NOTE.md`);
+  const shimGot = fs.existsSync(wasmPath(SHIM)) ? sha256(fs.readFileSync(wasmPath(SHIM))).toString('hex') : 'missing';
+  if (shimGot !== SHIM_SHA256) {
+    console.error(`refusing: ${SHIM}.wasm sha256 ${shimGot} ≠ pinned ${SHIM_SHA256}`);
+    process.exit(3);
+  }
+  log(`${SHIM}.wasm matches the pinned hash (not audited; contracts #51)`);
+  want[SHIM] = SHIM_SHA256;
   return want;
 }
 
@@ -224,6 +240,29 @@ async function verifyExternal(probe) {
   else out.soroswap_quote_1_xlm = quote[1].toString();
   const pair = await rawCall(probe, EXTERNAL.soroswap_router, 'router_pair_for', addrV(out.xlm), addrV(out.usdc)).catch((e) => e.message);
   out.soroswap_xlm_usdc_pair = pair;
+
+  // Aquarius pool: holds XLM and USDC, and selling one per-execution cap of XLM moves the price
+  // by at most MAX_ROUTE_IMPACT_BPS versus a 1 XLM quote.
+  const aq = EXTERNAL.aquarius_xlm_usdc_pool;
+  const toks = await rawCall(probe, aq, 'get_tokens').catch((e) => e.message);
+  if (!Array.isArray(toks) || !toks.includes(out.xlm) || !toks.includes(out.usdc)) fail.push(`Aquarius pool ${aq}: tokens ${JSON.stringify(toks)} lack XLM/USDC`);
+  else {
+    const iX = toks.indexOf(out.xlm), iU = toks.indexOf(out.usdc);
+    const q = (n) => rawCall(probe, aq, 'estimate_swap', S.nativeToScVal(iX, { type: 'u32' }), S.nativeToScVal(iU, { type: 'u32' }), S.nativeToScVal(n, { type: 'u128' }));
+    const one = BigInt(await q(1n * U).catch(() => 0n));
+    const sell = one > 0n ? (HOUSE_LINE.per_exec_cap * U) / one : 0n; // XLM stroops worth one per-exec cap
+    const big = sell > 0n ? BigInt(await q(sell).catch(() => 0n)) : 0n;
+    const ideal = (one * sell) / U;
+    const impact = ideal > 0n ? ((ideal - big) * 10_000n) / ideal : 10_000n;
+    out.aquarius_quote_1_xlm = one.toString();
+    out.aquarius_sell_xlm = (sell / U).toString();
+    out.aquarius_impact_bps = impact.toString();
+    if (impact > MAX_ROUTE_IMPACT_BPS) fail.push(`Aquarius pool: selling ${sell / U} XLM costs ${impact} bps > ${MAX_ROUTE_IMPACT_BPS}`);
+    // Same size on Soroswap, for the record.
+    const ss = await rawCall(probe, EXTERNAL.soroswap_router, 'router_get_amounts_out',
+      S.nativeToScVal(sell, { type: 'i128' }), S.xdr.ScVal.scvVec([addrV(out.xlm), addrV(out.usdc)])).catch(() => null);
+    if (Array.isArray(ss) && ideal > 0n) out.soroswap_impact_bps = (((ideal - BigInt(ss[1])) * 10_000n) / ideal).toString();
+  }
   return { fail, out };
 }
 
@@ -280,6 +319,7 @@ function buildPlan(deployer, cfg, ext, hashes) {
   const c = {
     timelock: id('timelock'), operator_registry: id('operator-registry'), pool: id('nectar-pool'),
     blend_liquidation_executor: id('blend-liquidation-executor'),
+    aquarius_router_shim: id('aquarius-router-shim'),
   };
   const deploy = (label, name, ctor) => ({
     kind: 'deploy', label, name, id: id(label),
@@ -294,11 +334,13 @@ function buildPlan(deployer, cfg, ext, hashes) {
     contracts: c,
     pool_config: POOL_CONFIG,
     steps: [
-      ...BETA_CORE.map((n) => ({ kind: 'upload', label: `upload ${n}`, name: n, op: () => S.Operation.uploadContractWasm({ wasm: fs.readFileSync(wasmPath(n)) }) })),
+      ...[...BETA_CORE, SHIM].map((n) => ({ kind: 'upload', label: `upload ${n}`, name: n, op: () => S.Operation.uploadContractWasm({ wasm: fs.readFileSync(wasmPath(n)) }) })),
       deploy('timelock', 'timelock', { config: { admin: cfg.admin_multisig, ...TIMELOCK } }),
       deploy('operator-registry', 'operator_registry', { config: { admin: deployer, guardian: cfg.guardian_multisig, usdc: ext.usdc, ...REGISTRY } }),
       deploy('nectar-pool', 'nectar_pool', { config: POOL_CONFIG }),
       deploy('blend-liquidation-executor', 'blend_liquidation_executor', { config: { pool: c.pool, usdc: ext.usdc, admin: deployer, reflector: EXTERNAL.reflector_external, blend_pools: [EXTERNAL.blend_pool] } }),
+      deploy('aquarius-router-shim', SHIM, { admin: deployer }),
+      call('shim.set_venue(XLM→USDC)', c.aquarius_router_shim, SHIM, 'set_venue', { token_in: ext.xlm, token_out: ext.usdc, pool: EXTERNAL.aquarius_xlm_usdc_pool }),
       call('registry.set_pool', c.operator_registry, 'operator_registry', 'set_pool', { pool: c.pool }),
       call('pool.set_registry', c.pool, 'nectar_pool', 'set_registry', { registry: c.operator_registry }),
       call('pool.set_oracles', c.pool, 'nectar_pool', 'set_oracles', { oracles: { external: EXTERNAL.reflector_external, dex: EXTERNAL.reflector_dex } }),
@@ -308,12 +350,13 @@ function buildPlan(deployer, cfg, ext, hashes) {
       }),
       call('pool.set_collateral_cap(XLM)', c.pool, 'nectar_pool', 'set_collateral_cap', { collateral: ext.xlm, cap: XLM_COLLATERAL_CAP }),
       call('executor.set_route(XLM)', c.blend_liquidation_executor, 'blend_liquidation_executor', 'set_route', {
-        collateral: ext.xlm, route: { router: EXTERNAL.soroswap_router, oracle_asset: OTHER('XLM'), ...ROUTE },
+        collateral: ext.xlm, route: { router: c.aquarius_router_shim, oracle_asset: OTHER('XLM'), ...ROUTE },
       }),
       // No create_line: ADR 0005 (the house line goes through the Timelock after deposits).
       // No BlendSupplyAdapter and no set_adapter: the beta has no Blend supply exposure (PB-01).
       ...[['nectar_pool', c.pool], ['operator_registry', c.operator_registry],
         ['blend_liquidation_executor', c.blend_liquidation_executor]].map(([n, cid]) => call(`${n}.set_admin(Timelock)`, cid, n, 'set_admin', { admin: c.timelock })),
+      call(`${SHIM}.set_admin(Timelock)`, c.aquarius_router_shim, SHIM, 'set_admin', { new_admin: c.timelock }),
     ],
   };
 }
@@ -351,6 +394,14 @@ async function verifyDeployed(state, source) {
   for (const [n, cid] of [['nectar_pool', state.nectar.pool], ['operator_registry', state.nectar.operator_registry], ['blend_liquidation_executor', state.nectar.blend_liquidation_executor]]) {
     v.push([`${n} admin == Timelock`, (await rawCall(source, cid, 'config')).admin === state.nectar.timelock]);
   }
+  if (state.nectar.aquarius_router_shim) {
+    const shim = state.nectar.aquarius_router_shim;
+    v.push(['shim admin == Timelock', (await rawCall(source, shim, 'admin')) === state.nectar.timelock]);
+    const venue = await rawCall(source, shim, 'venue', addrV(state.assets.xlm), addrV(state.assets.usdc));
+    v.push(['shim venue XLM→USDC == Aquarius pool', venue?.pool === EXTERNAL.aquarius_xlm_usdc_pool]);
+    const route = await rawCall(source, state.nectar.blend_liquidation_executor, 'route', addrV(state.assets.xlm));
+    v.push(['executor route(XLM).router == shim', route?.router === shim]);
+  } else v.push(['aquarius_router_shim deployed', false]);
   v.push(['Timelock admin == admin multisig', (await rawCall(source, state.nectar.timelock, 'config')).admin === state.accounts.admin_multisig]);
   const line = await sim(source, new S.Contract(state.nectar.pool).call('line', S.nativeToScVal(1n, { type: 'u64' })));
   v.push(['no line before the Timelock proposal (or line 1 = house line)', S.rpc.Api.isSimulationError(line.s) ? /#22\)/.test(line.s.error) : true]);
@@ -482,7 +533,7 @@ report.simulated_resource_fee_stroops = totalFee.toString();
 
 if (!DRY) {
   report.nectar = { pool: plan.contracts.pool, operator_registry: plan.contracts.operator_registry, timelock: plan.contracts.timelock,
-    blend_liquidation_executor: plan.contracts.blend_liquidation_executor };
+    blend_liquidation_executor: plan.contracts.blend_liquidation_executor, aquarius_router_shim: plan.contracts.aquarius_router_shim };
   report.assets = { usdc: ext.usdc, xlm: ext.xlm };
   if (report.steps.every((r) => ['confirmed', 'already on mainnet', 'already deployed'].includes(r.status))) {
     report.verification = await verifyDeployed(report, cfg.deployer);

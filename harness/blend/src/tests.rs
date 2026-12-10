@@ -1,6 +1,7 @@
 //! Scenarios against the real Blend v2.0.0 pool.
 
 use crate::blend::{self, pool};
+use aquarius_router_shim::{AquariusRouterShim, AquariusRouterShimClient};
 use blend_liquidation_executor::{
     BlendLiquidationExecutor, BlendLiquidationExecutorClient, Config as ExConfig, FillParams,
     OracleAsset as ExAsset, Route,
@@ -47,6 +48,56 @@ mod mocks {
         }
         pub fn decimals(_env: Env) -> u32 {
             7
+        }
+    }
+
+    /// Aquarius pool with the mainnet call pattern: `user.require_auth()`, then
+    /// `token_in.transfer(user, pool, in)`, then the output transfer. Rate num/den.
+    #[contract]
+    pub struct Aquarius;
+    #[contractimpl]
+    impl Aquarius {
+        pub fn init(env: Env, tokens: Vec<Address>, num: i128, den: i128) {
+            env.storage().instance().set(&symbol_short!("tok"), &tokens);
+            env.storage()
+                .instance()
+                .set(&symbol_short!("rate"), &(num, den));
+        }
+        pub fn get_tokens(env: Env) -> Vec<Address> {
+            env.storage().instance().get(&symbol_short!("tok")).unwrap()
+        }
+        pub fn estimate_swap(env: Env, _i: u32, _o: u32, in_amount: u128) -> u128 {
+            let (n, d): (i128, i128) = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("rate"))
+                .unwrap();
+            (in_amount as i128 * n / d) as u128
+        }
+        pub fn swap(
+            env: Env,
+            user: Address,
+            in_idx: u32,
+            out_idx: u32,
+            in_amount: u128,
+            out_min: u128,
+        ) -> u128 {
+            user.require_auth();
+            let t = Self::get_tokens(env.clone());
+            let me = env.current_contract_address();
+            token::TokenClient::new(&env, &t.get(in_idx).unwrap()).transfer(
+                &user,
+                &me,
+                &(in_amount as i128),
+            );
+            let out = Self::estimate_swap(env.clone(), in_idx, out_idx, in_amount);
+            assert!(out >= out_min, "out_min");
+            token::TokenClient::new(&env, &t.get(out_idx).unwrap()).transfer(
+                &me,
+                &user,
+                &(out as i128),
+            );
+            out
         }
     }
 
@@ -237,6 +288,16 @@ fn supply_adapter_earns_and_exits_on_real_blend() {
 
 #[test]
 fn house_line_liquidation_end_to_end_on_real_blend() {
+    house_line_e2e(false);
+}
+
+/// Same liquidation, selling through AquariusRouterShim into an Aquarius-style pool (contracts #51).
+#[test]
+fn house_line_liquidation_through_aquarius_shim() {
+    house_line_e2e(true);
+}
+
+fn house_line_e2e(aquarius: bool) {
     let w = world();
     let env = &w.env;
     let usdc = TokenClient::new(env, &w.usdc);
@@ -281,9 +342,26 @@ fn house_line_liquidation_end_to_end_on_real_blend() {
     let reg = OperatorRegistryClient::new(env, &reg_id);
     reg.set_pool(&pool_id);
     nectar.set_registry(&reg_id);
-    let router_id = env.register(mocks::Router, ());
-    let router = mocks::RouterClient::new(env, &router_id);
-    w.usdc_admin.mint(&router_id, &(100_000 * U));
+    let soroswap_id = env.register(mocks::Router, ());
+    let soroswap = mocks::RouterClient::new(env, &soroswap_id);
+    w.usdc_admin.mint(&soroswap_id, &(100_000 * U));
+    let aqua_id = env.register(mocks::Aquarius, ());
+    let aqua = mocks::AquariusClient::new(env, &aqua_id);
+    // Aquarius orders tokens by address.
+    let toks = if w.xlm < w.usdc {
+        vec![env, w.xlm.clone(), w.usdc.clone()]
+    } else {
+        vec![env, w.usdc.clone(), w.xlm.clone()]
+    };
+    aqua.init(&toks, &1, &1);
+    w.usdc_admin.mint(&aqua_id, &(100_000 * U));
+    let shim_id = env.register(AquariusRouterShim, (admin.clone(),));
+    AquariusRouterShimClient::new(env, &shim_id).set_venue(&w.xlm, &w.usdc, &aqua_id);
+    let router_id = if aquarius {
+        shim_id.clone()
+    } else {
+        soroswap_id.clone()
+    };
     let ex_id = env.register(
         BlendLiquidationExecutor,
         (ExConfig {
@@ -366,7 +444,9 @@ fn house_line_liquidation_end_to_end_on_real_blend() {
     let bid_d = auction.bid.get(w.usdc.clone()).unwrap();
     let lot_b = auction.lot.get(w.xlm.clone()).unwrap();
     let repay = bid_d * 102 / 100; // d_rate ≈ 1; Blend refunds the excess
-    router.set_rate(&895, &10_000); // market 0.0895 vs oracle 0.09 (floor 0.0882)
+                                   // market 0.0895 vs oracle 0.09 (floor 0.0882)
+    soroswap.set_rate(&895, &10_000);
+    aqua.init(&toks, &895, &10_000);
 
     let cash0 = usdc.balance(&pool_id);
     let (s0, j0) = (nectar.total_assets(), nectar.junior_total_assets());
@@ -395,6 +475,11 @@ fn house_line_liquidation_end_to_end_on_real_blend() {
     assert_eq!(usdc.balance(&pool_id), cash0 + profit - keeper);
     assert_eq!(usdc.balance(&ex_id), 0, "executor holds no USDC");
     assert_eq!(xlm.balance(&ex_id), 0, "executor holds no XLM");
+    assert_eq!(xlm.balance(&shim_id), 0, "shim holds no XLM");
+    assert_eq!(usdc.balance(&shim_id), 0, "shim holds no USDC");
+    if aquarius {
+        assert!(xlm.balance(&aqua_id) > 0, "collateral was sold on Aquarius");
+    }
     // Waterfall: senior + junior + fee + keeper = profit.
     let ds = nectar.total_assets() - s0;
     let dj = nectar.junior_total_assets() - j0;

@@ -38,7 +38,9 @@ Maximum value at risk on day one: 25,000 USDC of deposits, none of it lent to Bl
 | Reflector external CEX/DEX (USD base) | `CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN` | 14 decimals, 300 s, fresh XLM price |
 | Reflector Stellar DEX (USDC base) | `CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M` | same |
 | Blend v2 Fixed pool (liquidations only; no supply) | `CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD` | registered by pool factory v2 `CDSYOAVXFY7SM5S64IZPPPYB4GVGGLMQVFREPSQQEZVIWXX5R23G4QSU`; USDC and XLM reserves enabled |
-| Soroswap router | `CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH` | quotes XLM → USDC |
+| Aquarius XLM/USDC pool (concentrated) | `CBBMQBNHB2FYVZYV7VNHOJHUMTFJLR4PUMRVQYNW6RHIKZO2NQMIBUCV` | holds XLM and USDC; selling one per-execution cap of XLM (~8.3K XLM) costs ≤ 50 bps (measured: 3 bps) |
+| AquariusRouterShim (deployed by the script) | — | Soroswap router interface over the Aquarius pool (contracts #51). Not part of `audit-freeze-v2`; WASM hash pinned in `deploy-beta.mjs` |
+| Soroswap router (comparison only) | `CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH` | not used: the same sale costs ~4,700 bps on its XLM/USDC pair (~$2.3K deep) |
 
 ## 1. Prerequisites
 
@@ -132,7 +134,8 @@ Run after step 2, and again after step 7. `node deploy-beta.mjs --verify` automa
 - [ ] `pool.config()` equals the beta table exactly; `usdc` = the Circle SAC; `guardian` = the guardian multisig.
 - [ ] `pool.paused()` = false; `collateral_paused(XLM)` = false; `oracle_price(XLM)` returns a fresh price.
 - [ ] `collateral_config(XLM)`: external `Other("XLM")`, DEX feed `Stellar(XLM SAC)`, 500 bps, 600 s.
-- [ ] Executor `config()`: reflector = external feed, `blend_pools` = [Fixed V2]; `route(XLM)` = Soroswap router, 200 bps, 600 s.
+- [ ] Executor `config()`: reflector = external feed, `blend_pools` = [Fixed V2]; `route(XLM)` = AquariusRouterShim, 200 bps, 600 s.
+- [ ] Shim: `admin()` = Timelock; `venue(XLM, USDC).pool` = the Aquarius pool above; `router_get_amounts_out(1 XLM)` matches the Reflector price within 1%.
 - [ ] Registry `config()`: min bond 1,000, unbonding 7 days; `pool` = NectarPool.
 - [ ] No line exists before step 7 (`line(1)` → `LineNotFound`). After step 7: `line(1)` matches the house line row, `committed_total` = 5,000.
 - [ ] Deployer: an attempted `set_config` from the deployer fails (admin is the Timelock).
@@ -177,8 +180,9 @@ Deploy-time rollback: if the script stops before `set_admin(Timelock)`, the depl
 
 - **Unaudited** until the audit report and fix review are complete.
 - **Deposit allowlist not enforced on-chain.** Anyone can deposit up to the caps; the per-address daily limit only slows a single address.
-- One collateral (XLM), one Blend pool (Fixed V2), one router (Soroswap); only `Mode::Atomic` lines.
-- The executor sells collateral through one Soroswap route with a 2% oracle floor. In a thin market fills fail (no loss to the pool, the whole transaction reverts) rather than sell cheaply.
+- One collateral (XLM), one Blend pool (Fixed V2), one sell route (AquariusRouterShim → one Aquarius pool); only `Mode::Atomic` lines.
+- The executor sells collateral through that route with a 2% oracle floor. In a thin market fills fail (no loss to the pool, the whole transaction reverts) rather than sell cheaply.
+- The shim is new, unaudited code outside the freeze. Its blast radius is the executor's: it can only move the collateral the executor authorizes for one swap, the oracle floor bounds the output, and the pool reverts any shortfall. If Aquarius depth drops, the Timelock can point the venue at another pool (`set_venue`) or the route back at a router (`set_route`).
 - No yield from Blend lending during the beta (no adapter). Income is liquidation profit only. Withdrawals are paid from the pool's own cash, which always covers the tranches, so `Illiquid` (#11) can't occur from lending.
 - Shares are non-transferable.
 - Each tranche keeps a few thousand stroops of virtual-offset rounding that no holder can redeem (pool-favourable rounding, by design; measured on testnet).
