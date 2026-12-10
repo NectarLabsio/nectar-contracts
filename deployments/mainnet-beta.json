@@ -1,0 +1,363 @@
+{
+  "mode": "submit",
+  "at": "2026-12-10T16:44:38.235Z",
+  "rpc": "https://rpc.lightsail.network",
+  "deployer": "GCP4WG4F5ZV44IECYAPKMJ3BLSBPM45S7LD7DJRBSWFN6C2M5EIKLWJ4",
+  "stand_in_deployer": false,
+  "problems": [],
+  "steps": [
+    {
+      "label": "upload nectar_pool",
+      "kind": "upload",
+      "status": "confirmed",
+      "min_resource_fee": "690714433",
+      "tx": "d1ebf37266d24f6d00c50474c7393561bb47724ed7c077f1a71c1b380f318b71"
+    },
+    {
+      "label": "upload operator_registry",
+      "kind": "upload",
+      "status": "confirmed",
+      "min_resource_fee": "180807952",
+      "tx": "7e598ecac2a578c8c5ae8c5692e8552753f3dc9cee4e3814228d4febb5508d86"
+    },
+    {
+      "label": "upload timelock",
+      "kind": "upload",
+      "status": "confirmed",
+      "min_resource_fee": "109671169",
+      "tx": "0fb6441aa127cd25ba112d8d56da2d498511e25debb4a4b2a6616f1119f05d2f"
+    },
+    {
+      "label": "upload blend_liquidation_executor",
+      "kind": "upload",
+      "status": "confirmed",
+      "min_resource_fee": "228109178",
+      "tx": "cd58e25da66fac24b266a8dccc14e2e73566cbfe9179ede713d795960730397e"
+    },
+    {
+      "label": "upload aquarius_router_shim",
+      "kind": "upload",
+      "status": "confirmed",
+      "min_resource_fee": "124020890",
+      "tx": "50cb19ec7254b14bea83fc94fdd642f70c95efc28995b0de3e2cf05221c56a71"
+    },
+    {
+      "label": "timelock",
+      "kind": "deploy",
+      "status": "confirmed",
+      "min_resource_fee": "547084",
+      "tx": "ee6f14e07ef0e64410fb89d1a7e360213e17df7e863f84dd17c58c860996a0c3"
+    },
+    {
+      "label": "operator-registry",
+      "kind": "deploy",
+      "status": "confirmed",
+      "min_resource_fee": "762332",
+      "tx": "597c5f37f1ec66a9657259780242ba7b38d8fc4f0926644dabcf45b56bcfbaff"
+    },
+    {
+      "label": "nectar-pool",
+      "kind": "deploy",
+      "status": "confirmed",
+      "min_resource_fee": "2182935",
+      "tx": "39a9056fd5e37cb894113b5427713b8d7643b11da68d0a808b059f3a3f52294f"
+    },
+    {
+      "label": "executor-blend-xlm",
+      "kind": "deploy",
+      "status": "confirmed",
+      "min_resource_fee": "862255",
+      "tx": "48fcc55c66e78ef3c17c6e0ce3c5d09e8224f8743549d463c30a7deca59927cc"
+    },
+    {
+      "label": "executor-blnt-xlm",
+      "kind": "deploy",
+      "status": "confirmed",
+      "min_resource_fee": "862255",
+      "tx": "a3bfd5462528d8f739eafb6d2c51fc852f64d1a6b203fa07b6b90029a538ebb3"
+    },
+    {
+      "label": "executor-blnt-eurc",
+      "kind": "deploy",
+      "status": "confirmed",
+      "min_resource_fee": "862255",
+      "tx": "d31444c3477222aedf2a7ef905df9530cf2b1c5fe33f3b025634bc356edee5e3"
+    },
+    {
+      "label": "aquarius-router-shim",
+      "kind": "deploy",
+      "status": "confirmed",
+      "min_resource_fee": "354952",
+      "tx": "ef80691762c8b4892299a62662e79478c0d9895d3023f9f9bbb3b26cba5cbfb6"
+    },
+    {
+      "label": "shim.set_venue(XLM→USDC)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "540754",
+      "tx": "cf31f1340ff2110a2647c6e2baa5a76f31f0009c08e281e68fa41b2a4ed7cafd"
+    },
+    {
+      "label": "shim.set_venue(EURC→USDC)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "540749",
+      "tx": "03303289c836def5edbe16d31d9bd4998347ccf08b442efe796260a8ae41ffaf"
+    },
+    {
+      "label": "registry.set_pool",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "130777",
+      "tx": "8159a768d93187b7656d0e83c27bc44db8baff1dda82649c98a89662b6faa168"
+    },
+    {
+      "label": "pool.set_registry",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "138868",
+      "tx": "42aac64dbe530408f0b60123d42127e20141b7f0cfdb94f3dbe231b28177821f"
+    },
+    {
+      "label": "pool.set_oracles",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "292621",
+      "tx": "7156cea0c8192a7486f3eef21865d26bebdd4e6f705cfe7040f809421aa2d2f4"
+    },
+    {
+      "label": "pool.set_collateral(XLM)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "1138681",
+      "tx": "8e6f1b80140f87ede2d751fb20c605b8a3b7573d5e93bd02a561762619f68dde"
+    },
+    {
+      "label": "pool.set_collateral(EURC)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "942848",
+      "tx": "65ed7b83573a20c843d32d3cdaf2ad958df4edcc42d01c96da2bd06f8dd2ae71"
+    },
+    {
+      "label": "pool.set_collateral_cap(XLM)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "446932",
+      "tx": "5eaf2d9600215d43be9d9a5d6c08b1351d35460833da4733558cb25d0fe470e5"
+    },
+    {
+      "label": "pool.set_collateral_cap(EURC)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "446932",
+      "tx": "1a7c4841b882cda852cd2bb972206d025bd147e0f01ebb736d3c78f88c1450d9"
+    },
+    {
+      "label": "executor-blend-xlm.set_route(XLM)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "942177",
+      "tx": "70ee472ed322159547e0a2af1ee7dcb64585c7340297f16d971739be4230f7de"
+    },
+    {
+      "label": "executor-blnt-xlm.set_route(XLM)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "942177",
+      "tx": "817e8f7292b5198a4691bc13fc2e3ec2e0b34ce0a437feeedf741c51f06473a9"
+    },
+    {
+      "label": "executor-blnt-eurc.set_route(EURC)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "942177",
+      "tx": "9eaae169eb2376fe9f4f966a53bca15dd315aeb34b6b673ccc18fc2d400d6f1f"
+    },
+    {
+      "label": "nectar_pool.set_admin(Timelock)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "9044",
+      "tx": "8904cbdeec66aa1291e5b0887418a6d883b88b8ed12a16fa0e3052315b9c3387"
+    },
+    {
+      "label": "operator_registry.set_admin(Timelock)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "8563",
+      "tx": "5f834516001789858713fb57dc47fd890f2f65dc5ca523cf82e169f21f57381f"
+    },
+    {
+      "label": "blend_liquidation_executor CB46JD.set_admin(Timelock)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "8558",
+      "tx": "a0263f61acf9ab285b7fc8cce690ae766e930ed988ca586c4747b97e1e71cf40"
+    },
+    {
+      "label": "blend_liquidation_executor CDFKIM.set_admin(Timelock)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "8558",
+      "tx": "29d19aa40756d2da7bc2d8479b5c850d3c20fa640dc8b5c9a429612c00d19670"
+    },
+    {
+      "label": "blend_liquidation_executor CBB4M7.set_admin(Timelock)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "8558",
+      "tx": "af8b6c91cc9ed70020d34a58f48bab5337dcd33d3f3411556925413906734e29"
+    },
+    {
+      "label": "aquarius_router_shim.set_admin(Timelock)",
+      "kind": "call",
+      "status": "confirmed",
+      "min_resource_fee": "7989",
+      "tx": "196d3483d1707ed821758bb6deabff87d73bf8928d257229fb2e08391058c0bd"
+    }
+  ],
+  "external": {
+    "addresses": {
+      "reflector_external": "CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN",
+      "reflector_dex": "CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M",
+      "blend_pool_factory_v2": "CDSYOAVXFY7SM5S64IZPPPYB4GVGGLMQVFREPSQQEZVIWXX5R23G4QSU",
+      "blend_pool": "CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD",
+      "soroswap_router": "CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH",
+      "aquarius_xlm_usdc_pool": "CBBMQBNHB2FYVZYV7VNHOJHUMTFJLR4PUMRVQYNW6RHIKZO2NQMIBUCV"
+    },
+    "usdc_sac": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+    "xlm_sac": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+    "checks": {
+      "usdc": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+      "xlm": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+      "reflector_external": {
+        "decimals": 14,
+        "resolution": 300,
+        "xlm_price": "11918341130037",
+        "age_secs": "279"
+      },
+      "reflector_dex": {
+        "decimals": 14,
+        "resolution": 300,
+        "xlm_price": "11890748345225",
+        "age_secs": "279"
+      },
+      "blend_usdc_reserve_index": 1,
+      "blend_xlm_reserve_index": 0,
+      "blend_pool_oracle": "CCVTVW2CVA7JLH4ROQGP3CU4T3EXVCK66AZGSM4MUQPXAI4QHCZPOATS",
+      "blend_pool_status": 3,
+      "soroswap_quote_1_xlm": "1180876",
+      "soroswap_xlm_usdc_pair": "CAM7DY53G63XA4AJRS24Z6VFYAFSSF76C3RZ45BE5YU3FQS5255OOABP",
+      "aquarius_quote_1_xlm": "1187078",
+      "aquarius_sell_xlm": "8424",
+      "aquarius_impact_bps": "3",
+      "soroswap_impact_bps": "4715",
+      "eurc": "CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV"
+    }
+  },
+  "venues": {
+    "eurc": "CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV",
+    "reflector_eurc": "107991098499967",
+    "reflector_eurc_age": "288",
+    "aquarius_eurc_quote_1": "10756118",
+    "aquarius_eurc_vs_oracle_bps": "39",
+    "aquarius_eurc_impact_bps": "7",
+    "blnt_status": 0,
+    "blnt_open": true
+  },
+  "accounts": {
+    "deployer": "GCP4WG4F5ZV44IECYAPKMJ3BLSBPM45S7LD7DJRBSWFN6C2M5EIKLWJ4",
+    "admin_multisig": "GDBJHR3OUCROC5PWVBMBFWBMK2HUKYEJKIPKJUCCAE5NETHDDYSEWS5L",
+    "guardian_multisig": "GA4QTSUJL7ZEMFXRNZHAZ6ZIY744Z723YSDMZXJOCWLEH2N3QWVN7ZXJ"
+  },
+  "deployer_xlm": "250.0001000",
+  "beta_invariants": {
+    "adapter": "none (not deployed, set_adapter never called)",
+    "adapter_buffer_bps": 10000,
+    "senior_cap": "20000 USDC",
+    "junior_cap": "5000 USDC",
+    "lines": "2500 + 1500 + 1000, 1000 per execution, via Timelock one at a time (ADR 0005, 0007)",
+    "executors": "one per line"
+  },
+  "contracts": {
+    "timelock": "CCCBPBV7R2FQHDEFLQNXYX3VPTEET7IB524VMBMT2PAOVFVCZYNXQHGK",
+    "operator_registry": "CAUCAP53K2TLW3ETD3TFSCXSIYMU2RA6MUEAMCUQOPF2DZKYFBS24WBW",
+    "pool": "CAQZFRQIYEZBKNGU5JPZPEW4XQYUPS7BXNFRW4MRYOHATXSPDO3B2LXU",
+    "executors": {
+      "blend_xlm": "CB46JDFLBEQNCLRPMPZGQ7RHZQ52IDQEJJMFVQZ6QGLT5UXMLX64ICXU",
+      "blnt_xlm": "CDFKIMVA567HUE4T44RIV3YZTVCQR5WA3X3VWEPWEBQVPA66UZGCMGFX",
+      "blnt_eurc": "CBB4M7OT35GMABLDVLFECS6BPG36WMRHXCF4GFFHHMNGF7IWXQK4QZHB"
+    },
+    "aquarius_router_shim": "CA5U4OSZDQDSO2OCMGL3BC4WZ6V5PFFAVTX67MMTEYMMQRVGPLEAZB2G"
+  },
+  "pool_config": {
+    "usdc": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+    "admin": "GCP4WG4F5ZV44IECYAPKMJ3BLSBPM45S7LD7DJRBSWFN6C2M5EIKLWJ4",
+    "guardian": "GA4QTSUJL7ZEMFXRNZHAZ6ZIY744Z723YSDMZXJOCWLEH2N3QWVN7ZXJ",
+    "senior_cap": "200000000000",
+    "junior_cap": "50000000000",
+    "senior_daily_limit": "100000000000",
+    "cooldown_secs": "3600",
+    "min_coverage_bps": "1000",
+    "min_junior_ratio_bps": "1000",
+    "fee_base_bps": "0",
+    "fee_premium_bps": "1500",
+    "fee_discount_bps": "1000",
+    "keeper_bps": "1000",
+    "junior_weight": "3",
+    "capacity_bps": "10000",
+    "premium_grace_secs": "86400",
+    "adapter_buffer_bps": "10000"
+  },
+  "simulated_resource_fee_stroops": "1347254653",
+  "nectar": {
+    "pool": "CAQZFRQIYEZBKNGU5JPZPEW4XQYUPS7BXNFRW4MRYOHATXSPDO3B2LXU",
+    "operator_registry": "CAUCAP53K2TLW3ETD3TFSCXSIYMU2RA6MUEAMCUQOPF2DZKYFBS24WBW",
+    "timelock": "CCCBPBV7R2FQHDEFLQNXYX3VPTEET7IB524VMBMT2PAOVFVCZYNXQHGK",
+    "executors": {
+      "blend_xlm": "CB46JDFLBEQNCLRPMPZGQ7RHZQ52IDQEJJMFVQZ6QGLT5UXMLX64ICXU",
+      "blnt_xlm": "CDFKIMVA567HUE4T44RIV3YZTVCQR5WA3X3VWEPWEBQVPA66UZGCMGFX",
+      "blnt_eurc": "CBB4M7OT35GMABLDVLFECS6BPG36WMRHXCF4GFFHHMNGF7IWXQK4QZHB"
+    },
+    "aquarius_router_shim": "CA5U4OSZDQDSO2OCMGL3BC4WZ6V5PFFAVTX67MMTEYMMQRVGPLEAZB2G"
+  },
+  "assets": {
+    "usdc": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+    "xlm": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+    "eurc": "CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV"
+  },
+  "verification": {
+    "timelock CCCBPB runs pinned WASM": true,
+    "operator_registry CAUCAP runs pinned WASM": true,
+    "nectar_pool CAQZFR runs pinned WASM": true,
+    "blend_liquidation_executor CB46JD runs pinned WASM": true,
+    "blend_liquidation_executor CDFKIM runs pinned WASM": true,
+    "blend_liquidation_executor CBB4M7 runs pinned WASM": true,
+    "aquarius_router_shim CA5U4O runs pinned WASM": true,
+    "pool.config() == beta config, admin Timelock": true,
+    "pool.adapter() == None": true,
+    "supply_to_adapter refused with NotConfigured (#15)": true,
+    "pool.registry() == registry": true,
+    "pool collateral XLM configured": true,
+    "pool XLM cap == 4000": true,
+    "pool collateral EURC configured": true,
+    "pool EURC cap == 1000": true,
+    "registry config (admin Timelock, guardian, usdc, bond, unbonding)": true,
+    "registry.pool() == pool": true,
+    "Timelock admin == admin multisig, delays 48h / 7d": true,
+    "Timelock delay_for(set_config) == 7d": true,
+    "executor-blend-xlm: admin Timelock, pool, usdc, reflector, blend_pools == [blend_pool]": true,
+    "executor-blend-xlm: route(XLM).router == shim": true,
+    "executor-blend-xlm: no EURC route": true,
+    "executor-blnt-xlm: admin Timelock, pool, usdc, reflector, blend_pools == [blnt_fixed_pool]": true,
+    "executor-blnt-xlm: route(XLM).router == shim": true,
+    "executor-blnt-xlm: no EURC route": true,
+    "executor-blnt-eurc: admin Timelock, pool, usdc, reflector, blend_pools == [blnt_fixed_pool]": true,
+    "executor-blnt-eurc: route(EURC).router == shim": true,
+    "executor-blnt-eurc: no XLM route": true,
+    "shim admin == Timelock": true,
+    "shim venue XLM→USDC == Aquarius pool": true,
+    "shim venue EURC→USDC == Aquarius pool": true
+  }
+}
