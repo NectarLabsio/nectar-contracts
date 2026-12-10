@@ -103,7 +103,7 @@ export NECTAR_MAINNET_KEYS=/secure/nectar/deployer.json     # mode 0600
 node deploy-beta.mjs --submit --i-have-confirmation
 ```
 
-The script uploads four WASMs, deploys Timelock → OperatorRegistry → NectarPool → BlendLiquidationExecutor, wires them while the deployer is still admin (`set_pool`, `set_registry`, `set_oracles`, `set_collateral(XLM)`, `set_collateral_cap(XLM, 5,000)`, `set_route(XLM)`; **no** adapter and **no** `set_adapter`), then calls `set_admin(Timelock)` on the three core contracts it deployed. It stops at the first failure; re-running skips what is already on chain (deterministic addresses). When every step is confirmed it runs the on-chain verification (`--verify`) and records the result. Output: `deployments/mainnet-beta.json`.
+The script uploads five WASMs (four frozen plus the pinned shim) and deploys Timelock → OperatorRegistry → NectarPool → three BlendLiquidationExecutors (one per line: Blend Fixed V2/XLM, BLNT Fixed/XLM, BLNT Fixed/EURC, each allowing only its market) → AquariusRouterShim. It wires them while the deployer is still admin: shim venues XLM→USDC and EURC→USDC, `set_pool`, `set_registry`, `set_oracles`, `set_collateral` for XLM and EURC (EURC: external feed only), caps XLM 4,000 and EURC 1,000, and one route per executor through the shim. There is **no** adapter and **no** `set_adapter`. It then calls `set_admin(Timelock)` on all six contracts it administers; every handover comes after all wiring. It stops at the first failure. Re-running skips uploads and deploys already on chain, and skips calls on any contract already handed to the Timelock. When every step is confirmed it runs the on-chain verification (`--verify`) and records the result: deployed WASM hashes match FREEZE-NOTE and the shim pin, exact configs, routes, venues, caps and the Timelock delays. Output: `deployments/mainnet-beta.json`.
 
 **Step 3: remove the deployer key from the machine.** It has no remaining power, but there is no reason to keep it.
 
@@ -113,39 +113,19 @@ The script uploads four WASMs, deploys Timelock → OperatorRegistry → NectarP
 
 **Step 6: open senior deposits to invited users** (app side). The on-chain limits are the caps above.
 
-**Step 7: propose the house line through the Timelock** once deposits cover it (pool assets ≥ 5,000 and junior ≥ 500):
+**Step 7: propose the three lines through the Timelock, one at a time,** once deposits cover them (pool assets ≥ 5,000 and junior ≥ 500). Everything else a line needs (EURC collateral, caps XLM 4,000 / EURC 1,000, shim venues, one executor per line with its single market and route) was wired by the deployer in step 2.
 
 ```bash
-node deploy-beta.mjs --emit-house-line
+node deploy-beta.mjs --emit-line 1   # Blend Fixed V2 / XLM, 2,500 (alias: --emit-house-line)
+node deploy-beta.mjs --emit-line 2   # BLNT Fixed / XLM, 1,500
+node deploy-beta.mjs --emit-line 3   # BLNT Fixed / EURC, 1,000
 ```
 
-This prints an unsigned transaction (`Timelock.queue(pool, "create_line", LineParams)`) with the admin multisig as source. Three of the five admin signers sign it (Stellar Lab) and submit. After the 48h eta anyone calls `timelock.execute(id)`. The queued operation is public the whole time. Regenerate the XDR if more than a few minutes pass before signing (the sequence number and line expiry are set at emit time).
+Each prints one unsigned `Timelock.queue(pool, "create_line", LineParams)` transaction with the admin multisig as source, valid for 72h. Three of the five admin signers sign it and submit. **Emit the next line only after the previous queue is on chain:** every queue writes the next operation id, so transactions simulated against the same state cannot all land. The script refuses a line whose executor already has a line or a pending proposal. After the 48h eta anyone calls `timelock.execute(id)`. Every line has 1,000 per execution. Then add `CACSQWCMKG45TUHCQ3LXHOB7YEEJH4W376ZHQPXH2IZ3TE4NJHFZMCY7:active` to the keeper's `BLEND_POOLS`.
 
-The house line is the Blend Fixed V2 / XLM share (2,500) of the 5,000 total.
+Why one executor per line (pre-deploy audit): the executor does not see the line id. With a shared executor an operator could liquidate XLM through the EURC line while XLM's breaker is tripped, and bypass the per-collateral caps (harness test `per_line_executor_blocks_breaker_bypass`).
 
-**Step 7b: propose the other venues** (contracts #53). Total notional stays 5,000:
-
-```bash
-node deploy-beta.mjs --emit-venues
-```
-
-It first re-checks on mainnet that Circle EURC exists, Reflector `Other("EURC")` is fresh, the Aquarius EURC/USDC pool quotes within the 200 bps route floor and a 1,000 sale costs ≤ 50 bps, and BLNT Fixed is open (no access controller) with XLM/USDC/EURC reserves. It refuses if any check fails. It then prints one unsigned `queue` transaction per call, to be executed in this order:
-
-| # | Call | Effect |
-|---|---|---|
-| 1 | `pool.set_collateral(EURC)` | external feed `Other("EURC")`, `dex_feed: Disabled` (the Reflector DEX feed has no EURC) |
-| 2 | `pool.set_collateral_cap(EURC, 1,000)` | |
-| 3 | `shim.set_venue(EURC→USDC, Aquarius CDTSE6RL…)` | |
-| 4 | `executor.set_route(EURC)` | router = shim, 200 bps, 600 s |
-| 5 | `executor.set_blend_pools([Blend Fixed V2, BLNT Fixed])` | |
-| 6 | `pool.create_line(Blend Fixed V2 / XLM, 2,500)` | skipped when line 1 already is this line |
-| 7 | `pool.create_line(BLNT Fixed / XLM, 1,500)` | |
-| 8 | `pool.create_line(BLNT Fixed / EURC, 1,000)` | |
-| 9 | `pool.set_collateral_cap(XLM, 4,000)` | XLM and EURC caps sum to 5,000 |
-
-Every line has 1,000 per execution. The harness test `venue_proposals_then_eurc_liquidation_on_blnt_v3` applies this exact sequence and liquidates an EURC borrower on the BLNT V3 pool WASM through line 3. Then append `CACSQWCMKG45TUHCQ3LXHOB7YEEJH4W376ZHQPXH2IZ3TE4NJHFZMCY7:active` to the keeper's `BLEND_POOLS`.
-
-**Step 8: start the keeper** against the new line ids.
+**Step 8: start the keeper** against the new line ids (one executor address per line, from `deployments/mainnet-beta.json` → `nectar.executors`).
 
 ## 3. Verification checklist
 

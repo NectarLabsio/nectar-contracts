@@ -41,8 +41,9 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const ARGS = new Set(process.argv.slice(2));
 const SUBMIT = ARGS.has('--submit');
 const CONFIRMED = ARGS.has('--i-have-confirmation');
-const EMIT_LINE = ARGS.has('--emit-house-line');
-const EMIT_VENUES = ARGS.has('--emit-venues');
+// --emit-line N prints the unsigned Timelock proposal for VENUE_LINES[N-1]; --emit-house-line = line 1.
+const argv = process.argv.slice(2);
+const EMIT_N = ARGS.has('--emit-house-line') ? 1 : argv.includes('--emit-line') ? Number(argv[argv.indexOf('--emit-line') + 1]) : 0;
 const VERIFY = ARGS.has('--verify');
 const DRY = !SUBMIT;
 const PASSPHRASE = S.Networks.PUBLIC;
@@ -127,14 +128,23 @@ const HOUSE_LINE = {
   notional_cap: 5_000n * U, per_exec_cap: 1_000n * U, haircut_bps: 1_000, discount_floor_bps: 200,
   premium_bps_per_year: 0, expiry_days: 365n,
 };
-const XLM_COLLATERAL_CAP = HOUSE_LINE.notional_cap;
-// Venue lines (contracts #53). Their notional sums to the beta's 5,000 house-line total (ADR 0006).
-// The house line proposed by --emit-house-line is the first entry.
-const VENUE_LINES = [
-  { label: 'blend-fixed-v2/XLM', market: 'blend_pool', collateral: 'xlm', notional_cap: 2_500n * U },
-  { label: 'blnt-fixed/XLM', market: 'blnt_fixed_pool', collateral: 'xlm', notional_cap: 1_500n * U },
-  { label: 'blnt-fixed/EURC', market: 'blnt_fixed_pool', collateral: 'eurc', notional_cap: 1_000n * U },
+// One executor per line (pre-deploy audit): the executor does not see the line id, so a shared
+// executor would let an operator liquidate any routed collateral through any line, bypassing that
+// collateral's breaker and caps. Each executor allows only its line's market and collateral.
+const EXECUTORS = [
+  { key: 'blend_xlm', label: 'executor-blend-xlm', market: 'blend_pool', collateral: 'xlm' },
+  { key: 'blnt_xlm', label: 'executor-blnt-xlm', market: 'blnt_fixed_pool', collateral: 'xlm' },
+  { key: 'blnt_eurc', label: 'executor-blnt-eurc', market: 'blnt_fixed_pool', collateral: 'eurc' },
 ];
+const marketAddr = (m) => (m === 'blend_pool' ? EXTERNAL.blend_pool : VENUES[m]);
+// Lines (contracts #53, ADR 0007). Notional sums to the beta's 5,000 total. Proposed one at a
+// time through the Timelock with --emit-line N (line 1 = the Blend house line).
+const VENUE_LINES = [
+  { label: 'blend-fixed-v2/XLM', executor: 'blend_xlm', notional_cap: 2_500n * U },
+  { label: 'blnt-fixed/XLM', executor: 'blnt_xlm', notional_cap: 1_500n * U },
+  { label: 'blnt-fixed/EURC', executor: 'blnt_eurc', notional_cap: 1_000n * U },
+];
+const lineExec = (l) => EXECUTORS.find((e) => e.key === l.executor);
 const VENUE_CAPS = { xlm: 4_000n * U, eurc: 1_000n * U };
 {
   const total = VENUE_LINES.reduce((a, l) => a + l.notional_cap, 0n);
@@ -144,7 +154,7 @@ const VENUE_CAPS = { xlm: 4_000n * U, eurc: 1_000n * U };
     process.exit(5);
   }
   for (const c of ['xlm', 'eurc']) {
-    const sum = VENUE_LINES.filter((l) => l.collateral === c).reduce((a, l) => a + l.notional_cap, 0n);
+    const sum = VENUE_LINES.filter((l) => lineExec(l).collateral === c).reduce((a, l) => a + l.notional_cap, 0n);
     if (sum !== VENUE_CAPS[c]) { console.error(`refusing: ${c} lines ${sum / U} ≠ cap ${VENUE_CAPS[c] / U}`); process.exit(5); }
   }
 }
@@ -194,9 +204,9 @@ const addrV = (a) => S.nativeToScVal(a, { type: 'address' });
 const A = (a) => ({ tag: 'Stellar', values: [a] });
 const OTHER = (sym) => ({ tag: 'Other', values: [sym] });
 
-async function sim(source, op) {
+async function sim(source, op, timeout = 300) {
   const acct = await server.getAccount(source);
-  const tx = new S.TransactionBuilder(acct, { fee: '1000', networkPassphrase: PASSPHRASE }).addOperation(op).setTimeout(300).build();
+  const tx = new S.TransactionBuilder(acct, { fee: '1000', networkPassphrase: PASSPHRASE }).addOperation(op).setTimeout(timeout).build();
   return { tx, s: await server.simulateTransaction(tx) };
 }
 async function rawCall(source, contract, fn, ...args) {
@@ -364,6 +374,7 @@ async function verifyMultisig(label, pub, threshold, signers) {
   if (!a) return [`${label} ${pub} does not exist on mainnet`];
   const bad = [];
   const others = a.signers.filter((s) => s.key !== pub && s.weight > 0);
+  if (others.some((s) => s.type !== 'ed25519_public_key')) bad.push(`${label}: every signer must be an ed25519 key (no hash-x / pre-auth signers)`);
   const master = a.signers.find((s) => s.key === pub)?.weight ?? 0;
   if (master !== 0) bad.push(`${label}: master key weight ${master}, must be 0`);
   if (others.length !== signers) bad.push(`${label}: ${others.length} signers, expected ${signers}`);
@@ -372,7 +383,7 @@ async function verifyMultisig(label, pub, threshold, signers) {
     bad.push(`${label}: thresholds ${t.low_threshold}/${t.med_threshold}/${t.high_threshold}, expected ${threshold} each`);
   }
   if (others.some((s) => s.weight !== 1)) bad.push(`${label}: every signer must have weight 1`);
-  return bad;
+  return { bad, keys: others.map((s) => s.key) };
 }
 
 function loadConfig() {
@@ -389,7 +400,13 @@ function loadDeployerKey(expectPub) {
   if (!p) throw new Error('set NECTAR_MAINNET_KEYS to the deployer key file (JSON {"deployer":"S…"})');
   const st = fs.statSync(p);
   if ((st.mode & 0o077) !== 0) throw new Error(`${p} must be mode 0600`);
-  const kp = S.Keypair.fromSecret(JSON.parse(fs.readFileSync(p, 'utf8')).deployer);
+  let kp;
+  try {
+    kp = S.Keypair.fromSecret(JSON.parse(fs.readFileSync(p, 'utf8')).deployer);
+  } catch {
+    // Never echo the file: a JSON parse error would print the secret's source line.
+    throw new Error(`${p} is not valid JSON of the form {"deployer":"S…"} (content not shown)`);
+  }
   if (kp.publicKey() !== expectPub) throw new Error('key file deployer does not match NECTAR_MAINNET_CONFIG.deployer');
   return kp;
 }
@@ -403,10 +420,10 @@ function contractCall(id, specName, fn, args) {
 
 function buildPlan(deployer, cfg, ext, hashes) {
   const id = (label) => contractIdFor(deployer, saltFor(label));
+  const ex = Object.fromEntries(EXECUTORS.map((e) => [e.key, id(e.label)]));
   const c = {
     timelock: id('timelock'), operator_registry: id('operator-registry'), pool: id('nectar-pool'),
-    blend_liquidation_executor: id('blend-liquidation-executor'),
-    aquarius_router_shim: id('aquarius-router-shim'),
+    executors: ex, aquarius_router_shim: id('aquarius-router-shim'),
   };
   const deploy = (label, name, ctor) => ({
     kind: 'deploy', label, name, id: id(label),
@@ -415,8 +432,11 @@ function buildPlan(deployer, cfg, ext, hashes) {
       constructorArgs: spec(name).funcArgsToScVals('__constructor', ctor),
     }),
   });
-  const call = (label, cid, name, fn, args) => ({ kind: 'call', label, id: cid, op: () => contractCall(cid, name, fn, args) });
+  const call = (label, cid, name, fn, args) => ({ kind: 'call', label, id: cid, name, op: () => contractCall(cid, name, fn, args) });
   const POOL_CONFIG = { usdc: ext.usdc, admin: deployer, guardian: cfg.guardian_multisig, ...BETA };
+  const EXEC = 'blend_liquidation_executor';
+  const coll = { xlm: ext.xlm, eurc: ext.eurc };
+  const oracleOf = { xlm: OTHER('XLM'), eurc: OTHER('EURC') };
   return {
     contracts: c,
     pool_config: POOL_CONFIG,
@@ -425,25 +445,31 @@ function buildPlan(deployer, cfg, ext, hashes) {
       deploy('timelock', 'timelock', { config: { admin: cfg.admin_multisig, ...TIMELOCK } }),
       deploy('operator-registry', 'operator_registry', { config: { admin: deployer, guardian: cfg.guardian_multisig, usdc: ext.usdc, ...REGISTRY } }),
       deploy('nectar-pool', 'nectar_pool', { config: POOL_CONFIG }),
-      deploy('blend-liquidation-executor', 'blend_liquidation_executor', { config: { pool: c.pool, usdc: ext.usdc, admin: deployer, reflector: EXTERNAL.reflector_external, blend_pools: [EXTERNAL.blend_pool] } }),
+      ...EXECUTORS.map((e) => deploy(e.label, EXEC, { config: { pool: c.pool, usdc: ext.usdc, admin: deployer, reflector: EXTERNAL.reflector_external, blend_pools: [marketAddr(e.market)] } })),
       deploy('aquarius-router-shim', SHIM, { admin: deployer }),
       call('shim.set_venue(XLM→USDC)', c.aquarius_router_shim, SHIM, 'set_venue', { token_in: ext.xlm, token_out: ext.usdc, pool: EXTERNAL.aquarius_xlm_usdc_pool }),
+      call('shim.set_venue(EURC→USDC)', c.aquarius_router_shim, SHIM, 'set_venue', { token_in: ext.eurc, token_out: ext.usdc, pool: VENUES.aquarius_eurc_usdc_pool }),
       call('registry.set_pool', c.operator_registry, 'operator_registry', 'set_pool', { pool: c.pool }),
       call('pool.set_registry', c.pool, 'nectar_pool', 'set_registry', { registry: c.operator_registry }),
       call('pool.set_oracles', c.pool, 'nectar_pool', 'set_oracles', { oracles: { external: EXTERNAL.reflector_external, dex: EXTERNAL.reflector_dex } }),
       call('pool.set_collateral(XLM)', c.pool, 'nectar_pool', 'set_collateral', {
-        collateral: ext.xlm,
-        cfg: { external_asset: OTHER('XLM'), dex_feed: { tag: 'Asset', values: [A(ext.xlm)] }, ...BREAKER },
+        collateral: ext.xlm, cfg: { external_asset: OTHER('XLM'), dex_feed: { tag: 'Asset', values: [A(ext.xlm)] }, ...BREAKER },
       }),
-      call('pool.set_collateral_cap(XLM)', c.pool, 'nectar_pool', 'set_collateral_cap', { collateral: ext.xlm, cap: XLM_COLLATERAL_CAP }),
-      call('executor.set_route(XLM)', c.blend_liquidation_executor, 'blend_liquidation_executor', 'set_route', {
-        collateral: ext.xlm, route: { router: c.aquarius_router_shim, oracle_asset: OTHER('XLM'), ...ROUTE },
+      // EURC: external feed only (the Reflector DEX feed has no EURC).
+      call('pool.set_collateral(EURC)', c.pool, 'nectar_pool', 'set_collateral', {
+        collateral: ext.eurc, cfg: { external_asset: OTHER('EURC'), dex_feed: { tag: 'Disabled', values: undefined }, ...BREAKER },
       }),
-      // No create_line: ADR 0005 (the house line goes through the Timelock after deposits).
+      call('pool.set_collateral_cap(XLM)', c.pool, 'nectar_pool', 'set_collateral_cap', { collateral: ext.xlm, cap: VENUE_CAPS.xlm }),
+      call('pool.set_collateral_cap(EURC)', c.pool, 'nectar_pool', 'set_collateral_cap', { collateral: ext.eurc, cap: VENUE_CAPS.eurc }),
+      ...EXECUTORS.map((e) => call(`${e.label}.set_route(${e.collateral.toUpperCase()})`, ex[e.key], EXEC, 'set_route', {
+        collateral: coll[e.collateral], route: { router: c.aquarius_router_shim, oracle_asset: oracleOf[e.collateral], ...ROUTE },
+      })),
+      // No create_line: ADR 0005 (lines go through the Timelock after deposits).
       // No BlendSupplyAdapter and no set_adapter: the beta has no Blend supply exposure (PB-01).
+      // Handover last: every wiring step precedes every set_admin, which makes resume safe.
       ...[['nectar_pool', c.pool], ['operator_registry', c.operator_registry],
-        ['blend_liquidation_executor', c.blend_liquidation_executor]].map(([n, cid]) => call(`${n}.set_admin(Timelock)`, cid, n, 'set_admin', { admin: c.timelock })),
-      call(`${SHIM}.set_admin(Timelock)`, c.aquarius_router_shim, SHIM, 'set_admin', { new_admin: c.timelock }),
+        ...EXECUTORS.map((e) => [EXEC, ex[e.key]])].map(([n, cid]) => ({ ...call(`${n}${n === EXEC ? ` ${cid.slice(0, 6)}` : ''}.set_admin(Timelock)`, cid, n, 'set_admin', { admin: c.timelock }), handover: true })),
+      { ...call(`${SHIM}.set_admin(Timelock)`, c.aquarius_router_shim, SHIM, 'set_admin', { new_admin: c.timelock }), handover: true },
     ],
   };
 }
@@ -456,6 +482,7 @@ function assertBetaPlan(plan) {
   if (pc.senior_cap !== 20_000n * U) bad.push(`senior_cap ${pc.senior_cap} ≠ 20,000 USDC`);
   if (pc.junior_cap !== 5_000n * U) bad.push(`junior_cap ${pc.junior_cap} ≠ 5,000 USDC`);
   if (HOUSE_LINE.notional_cap !== 5_000n * U || HOUSE_LINE.per_exec_cap !== 1_000n * U) bad.push('house line caps ≠ 5,000 / 1,000');
+  if (new Set(EXECUTORS.map((e) => plan.contracts.executors[e.key])).size !== EXECUTORS.length) bad.push('executors are not distinct');
   for (const st of plan.steps) {
     if (/set_adapter|create_line/.test(st.label) || st.name === 'blend_supply_adapter' || /supply-adapter/.test(st.label)) bad.push(`forbidden step in the beta plan: ${st.label}`);
   }
@@ -463,115 +490,121 @@ function assertBetaPlan(plan) {
     console.error('refusing: beta plan violates the no-Blend-exposure / cap rules\n  ' + bad.join('\n  '));
     process.exit(5);
   }
-  log('beta plan: no adapter, no set_adapter, no create_line; adapter_buffer_bps 10000; caps 20,000 / 5,000; house line 5,000 / 1,000');
+  log('beta plan: no adapter, no set_adapter, no create_line; adapter_buffer_bps 10000; caps 20,000 / 5,000; lines 2,500 + 1,500 + 1,000 / 1,000 each; one executor per line');
 }
 
+/** WASM hash of a deployed contract instance, read from its ledger entry. */
+async function wasmHashOf(cid) {
+  const r = await server.getLedgerEntries(new S.Contract(cid).getFootprint());
+  const d = r.entries[0]?.val;
+  if (!d) return null;
+  // SDK 17 returns a plain object; its JSON form carries the hex hash.
+  return JSON.parse(JSON.stringify(d))?.contract_data?.val?.contract_instance?.executable?.wasm ?? null;
+}
+
+const same = (a, b) => JSON.stringify(a, (_, x) => (typeof x === 'bigint' ? x.toString() : x)) === JSON.stringify(b, (_, x) => (typeof x === 'bigint' ? x.toString() : x));
+
 /** On-chain checks of a deployed beta (also run automatically right after submission). */
-async function verifyDeployed(state, source) {
+async function verifyDeployed(state, source, hashes) {
   const v = [];
-  const pc = await rawCall(source, state.nectar.pool, 'config');
-  v.push(['pool.adapter() == None', (await rawCall(source, state.nectar.pool, 'adapter')) == null]);
-  v.push(['adapter_buffer_bps == 10000', Number(pc.adapter_buffer_bps) === 10_000]);
-  v.push(['senior_cap == 20,000 USDC', BigInt(pc.senior_cap) === 20_000n * U]);
-  v.push(['junior_cap == 5,000 USDC', BigInt(pc.junior_cap) === 5_000n * U]);
-  v.push(['usdc == Circle SAC', pc.usdc === state.assets.usdc]);
-  v.push(['guardian == guardian multisig', pc.guardian === state.accounts.guardian_multisig]);
-  const sup = await sim(source, new S.Contract(state.nectar.pool).call('supply_to_adapter', S.nativeToScVal(1n * U, { type: 'i128' })));
+  const n = state.nectar;
+  const EXEC = 'blend_liquidation_executor';
+  // Code: every instance runs exactly the frozen / pinned WASM (catches a swap during the deploy window).
+  const code = [['timelock', n.timelock], ['operator_registry', n.operator_registry], ['nectar_pool', n.pool],
+    ...Object.values(n.executors).map((cid) => [EXEC, cid]), [SHIM, n.aquarius_router_shim]];
+  for (const [name, cid] of code) v.push([`${name} ${cid.slice(0, 6)} runs pinned WASM`, (await wasmHashOf(cid)) === hashes[name]]);
+  // Pool: exact config (admin = Timelock), no adapter, collaterals and caps.
+  const pc = await rawCall(source, n.pool, 'config');
+  const wantPool = { usdc: state.assets.usdc, admin: n.timelock, guardian: state.accounts.guardian_multisig, ...BETA };
+  v.push(['pool.config() == beta config, admin Timelock', Object.entries(wantPool).every(([k, x]) => String(pc[k]) === String(x))]);
+  v.push(['pool.adapter() == None', (await rawCall(source, n.pool, 'adapter')) == null]);
+  const sup = await sim(source, new S.Contract(n.pool).call('supply_to_adapter', S.nativeToScVal(1n * U, { type: 'i128' })));
   v.push(['supply_to_adapter refused with NotConfigured (#15)', S.rpc.Api.isSimulationError(sup.s) && /Error\(Contract, #15\)/.test(sup.s.error)]);
-  for (const [n, cid] of [['nectar_pool', state.nectar.pool], ['operator_registry', state.nectar.operator_registry], ['blend_liquidation_executor', state.nectar.blend_liquidation_executor]]) {
-    v.push([`${n} admin == Timelock`, (await rawCall(source, cid, 'config')).admin === state.nectar.timelock]);
+  v.push(['pool.registry() == registry', (await rawCall(source, n.pool, 'registry')) === n.operator_registry]);
+  for (const [c, cap] of [['xlm', VENUE_CAPS.xlm], ['eurc', VENUE_CAPS.eurc]]) {
+    const cc = await rawCall(source, n.pool, 'collateral_config', addrV(state.assets[c])).catch(() => null);
+    v.push([`pool collateral ${c.toUpperCase()} configured`, cc != null]);
+    const ex = await rawCall(source, n.pool, 'collateral_exposure', addrV(state.assets[c])).catch(() => null);
+    v.push([`pool ${c.toUpperCase()} cap == ${cap / U}`, Array.isArray(ex) ? BigInt(ex[1]) === cap : JSON.stringify(ex ?? '').includes(String(cap))]);
   }
-  if (state.nectar.aquarius_router_shim) {
-    const shim = state.nectar.aquarius_router_shim;
-    v.push(['shim admin == Timelock', (await rawCall(source, shim, 'admin')) === state.nectar.timelock]);
-    const venue = await rawCall(source, shim, 'venue', addrV(state.assets.xlm), addrV(state.assets.usdc));
-    v.push(['shim venue XLM→USDC == Aquarius pool', venue?.pool === EXTERNAL.aquarius_xlm_usdc_pool]);
-    const route = await rawCall(source, state.nectar.blend_liquidation_executor, 'route', addrV(state.assets.xlm));
-    v.push(['executor route(XLM).router == shim', route?.router === shim]);
-  } else v.push(['aquarius_router_shim deployed', false]);
-  v.push(['Timelock admin == admin multisig', (await rawCall(source, state.nectar.timelock, 'config')).admin === state.accounts.admin_multisig]);
-  const line = await sim(source, new S.Contract(state.nectar.pool).call('line', S.nativeToScVal(1n, { type: 'u64' })));
-  v.push(['no line before the Timelock proposal (or line 1 = house line)', S.rpc.Api.isSimulationError(line.s) ? /#22\)/.test(line.s.error) : true]);
+  // Registry and Timelock.
+  const rc = await rawCall(source, n.operator_registry, 'config');
+  v.push(['registry config (admin Timelock, guardian, usdc, bond, unbonding)', rc.admin === n.timelock && rc.guardian === state.accounts.guardian_multisig
+    && rc.usdc === state.assets.usdc && BigInt(rc.min_bond) === REGISTRY.min_bond && BigInt(rc.unbonding_secs) === REGISTRY.unbonding_secs]);
+  v.push(['registry.pool() == pool', (await rawCall(source, n.operator_registry, 'pool')) === n.pool]);
+  const tc = await rawCall(source, n.timelock, 'config');
+  v.push(['Timelock admin == admin multisig, delays 48h / 7d', tc.admin === state.accounts.admin_multisig
+    && BigInt(tc.standard_delay) === TIMELOCK.standard_delay && BigInt(tc.upgrade_delay) === TIMELOCK.upgrade_delay]);
+  v.push(['Timelock delay_for(set_config) == 7d', BigInt(await rawCall(source, n.timelock, 'delay_for', S.xdr.ScVal.scvSymbol('set_config'))) === TIMELOCK.upgrade_delay]);
+  // Executors: one market, one route each, admin Timelock.
+  for (const e of EXECUTORS) {
+    const cid = n.executors[e.key];
+    const ec = await rawCall(source, cid, 'config');
+    v.push([`${e.label}: admin Timelock, pool, usdc, reflector, blend_pools == [${e.market}]`, ec.admin === n.timelock && ec.pool === n.pool
+      && ec.usdc === state.assets.usdc && ec.reflector === EXTERNAL.reflector_external && same(ec.blend_pools, [marketAddr(e.market)])]);
+    const r = await rawCall(source, cid, 'route', addrV(state.assets[e.collateral])).catch(() => null);
+    v.push([`${e.label}: route(${e.collateral.toUpperCase()}).router == shim`, r?.router === n.aquarius_router_shim]);
+    const other = e.collateral === 'xlm' ? 'eurc' : 'xlm';
+    const r2 = await rawCall(source, cid, 'route', addrV(state.assets[other])).catch(() => null);
+    v.push([`${e.label}: no ${other.toUpperCase()} route`, r2 == null]);
+  }
+  // Shim.
+  const shim = n.aquarius_router_shim;
+  v.push(['shim admin == Timelock', (await rawCall(source, shim, 'admin')) === n.timelock]);
+  v.push(['shim venue XLM→USDC == Aquarius pool', (await rawCall(source, shim, 'venue', addrV(state.assets.xlm), addrV(state.assets.usdc)))?.pool === EXTERNAL.aquarius_xlm_usdc_pool]);
+  v.push(['shim venue EURC→USDC == Aquarius pool', (await rawCall(source, shim, 'venue', addrV(state.assets.eurc), addrV(state.assets.usdc)))?.pool === VENUES.aquarius_eurc_usdc_pool]);
   for (const [k, ok] of v) log(`${ok ? 'ok  ' : 'FAIL'} ${k}`);
   return Object.fromEntries(v);
 }
 
-/** The Timelock queue call that proposes the house line (ADR 0005). Unsigned; admin multisig source. */
-async function emitHouseLine(state) {
-  const cfgAdmin = state.accounts.admin_multisig;
+/** Pending Timelock operations (executed ones are removed). Ids are scanned up to `max`. */
+async function pendingOps(source, timelock, max = 64) {
+  const out = [];
+  for (let b = 1; b <= max; b += 8) {
+    const ids = Array.from({ length: 8 }, (_, k) => BigInt(b + k));
+    const got = await Promise.all(ids.map((id) => rawCall(source, timelock, 'operation', S.nativeToScVal(id, { type: 'u64' })).catch(() => null)));
+    got.forEach((op, k) => op && out.push({ id: ids[k], ...op }));
+  }
+  return out;
+}
+
+/**
+ * One line proposal as an unsigned Timelock `queue` transaction (admin multisig source). One at a
+ * time: each queue writes the next operation id, so transactions simulated against the same state
+ * cannot all land. Refuses if the line already exists or the same proposal is pending.
+ */
+async function emitLine(state, n) {
+  const l = VENUE_LINES[n - 1];
+  if (!l) throw new Error(`--emit-line takes 1..${VENUE_LINES.length}`);
+  const e = lineExec(l);
+  const src = state.accounts.admin_multisig;
+  const executor = state.nectar.executors[e.key];
+  const market = marketAddr(e.market), collateral = state.assets[e.collateral];
+  for (let id = 1n; id <= 16n; id++) {
+    const ln = await rawCall(src, state.nectar.pool, 'line', S.nativeToScVal(id, { type: 'u64' })).catch(() => null);
+    if (ln && ln.params.executor === executor) throw new Error(`line ${id} already uses ${executor} (${l.label}); not proposing it twice`);
+  }
+  for (const op of await pendingOps(src, state.nectar.timelock)) {
+    if (op.func === 'create_line' && JSON.stringify(op.args ?? op).includes(executor)) throw new Error(`Timelock op ${op.id} already proposes a line for ${executor}`);
+  }
   const now = BigInt(Math.floor(Date.now() / 1000));
   const params = {
-    market: EXTERNAL.blend_pool, collateral: state.assets.xlm, executor: state.nectar.blend_liquidation_executor, mode: 0,
-    // VENUE_LINES[0]: the Blend line's share of the 5,000 total. --emit-venues proposes the rest.
-    notional_cap: VENUE_LINES[0].notional_cap, per_exec_cap: HOUSE_LINE.per_exec_cap, haircut_bps: HOUSE_LINE.haircut_bps,
+    market, collateral, executor, mode: 0,
+    notional_cap: l.notional_cap, per_exec_cap: HOUSE_LINE.per_exec_cap, haircut_bps: HOUSE_LINE.haircut_bps,
     discount_floor_bps: HOUSE_LINE.discount_floor_bps, premium_bps_per_year: HOUSE_LINE.premium_bps_per_year, payer: undefined,
-    // Must outlive the 48h delay plus the 14-day execution window; regenerate at queue time.
+    // Outlives the 48h delay plus the 14-day execution window by far.
     expiry: now + HOUSE_LINE.expiry_days * DAY,
   };
   const lineArg = spec('nectar_pool').funcArgsToScVals('create_line', { params })[0];
   const op = new S.Contract(state.nectar.timelock).call('queue', ...spec('timelock').funcArgsToScVals('queue', {
     target: state.nectar.pool, func: 'create_line', args: [lineArg],
   }));
-  const { tx, s } = await sim(cfgAdmin, op);
+  // 72h validity: long enough to collect 3 signatures on separate devices, short enough that a
+  // stale signed XDR can't be submitted much later.
+  const { tx, s } = await sim(src, op, 72 * 3600);
   if (S.rpc.Api.isSimulationError(s)) throw new Error(`queue simulation failed: ${s.error.split('\n')[0]}`);
   const ready = S.rpc.assembleTransaction(tx, s).build();
-  return { params, xdr: ready.toXDR(), min_resource_fee: s.minResourceFee };
-}
-
-/**
- * Every venue proposal as an unsigned Timelock `queue` transaction (admin multisig source), in the
- * order they must be executed. With a deployed state each is simulated and assembled; without one
- * (before the beta exists) the calls are only encoded against the specs, against dry-run ids.
- */
-async function emitVenues(state, deployed, ext, ven) {
-  const P = state.nectar.pool, X = state.nectar.blend_liquidation_executor, H = state.nectar.aquarius_router_shim;
-  const xlm = ext.xlm, usdc = ext.usdc, eurc = ven.eurc;
-  const now = BigInt(Math.floor(Date.now() / 1000));
-  const coll = { xlm, eurc };
-  const props = [
-    ['pool.set_collateral(EURC)', P, 'nectar_pool', 'set_collateral', { collateral: eurc, cfg: { external_asset: OTHER('EURC'), dex_feed: { tag: 'Disabled', values: undefined }, ...BREAKER } }],
-    ['pool.set_collateral_cap(EURC)', P, 'nectar_pool', 'set_collateral_cap', { collateral: eurc, cap: VENUE_CAPS.eurc }],
-    ['shim.set_venue(EURC→USDC)', H, SHIM, 'set_venue', { token_in: eurc, token_out: usdc, pool: VENUES.aquarius_eurc_usdc_pool }],
-    ['executor.set_route(EURC)', X, 'blend_liquidation_executor', 'set_route', { collateral: eurc, route: { router: H, oracle_asset: OTHER('EURC'), ...ROUTE } }],
-    ['executor.set_blend_pools([Blend Fixed V2, BLNT Fixed])', X, 'blend_liquidation_executor', 'set_blend_pools', { pools: [EXTERNAL.blend_pool, VENUES.blnt_fixed_pool] }],
-    ...VENUE_LINES.map((l) => [`pool.create_line(${l.label}, ${l.notional_cap / U})`, P, 'nectar_pool', 'create_line', { params: {
-      market: l.market === 'blend_pool' ? EXTERNAL.blend_pool : VENUES[l.market], collateral: coll[l.collateral], executor: X, mode: 0,
-      notional_cap: l.notional_cap, per_exec_cap: HOUSE_LINE.per_exec_cap, haircut_bps: HOUSE_LINE.haircut_bps,
-      discount_floor_bps: HOUSE_LINE.discount_floor_bps, premium_bps_per_year: HOUSE_LINE.premium_bps_per_year, payer: undefined,
-      // Must outlive the 48h delay plus the 14-day execution window; regenerate at queue time.
-      expiry: now + HOUSE_LINE.expiry_days * DAY,
-    } }]),
-    // Last: the XLM cap comes down to its share once both XLM lines exist.
-    ['pool.set_collateral_cap(XLM)', P, 'nectar_pool', 'set_collateral_cap', { collateral: xlm, cap: VENUE_CAPS.xlm }],
-  ];
-  const admin = state.accounts?.admin_multisig;
-  const acct = deployed ? await server.getAccount(admin) : null;
-  // The Blend line may already exist (proposed with --emit-house-line). Never propose it twice.
-  if (deployed) {
-    const l1 = await sim(admin, new S.Contract(P).call('line', S.nativeToScVal(1n, { type: 'u64' })));
-    if (!S.rpc.Api.isSimulationError(l1.s)) {
-      const v = S.scValToNative(l1.s.result.retval);
-      if (v?.params?.market === EXTERNAL.blend_pool && v?.params?.collateral === xlm) {
-        log('line 1 (Blend Fixed V2 / XLM) already exists: skipping that proposal');
-        props.splice(props.findIndex((r) => r[0].startsWith('pool.create_line(blend-fixed-v2')), 1);
-      }
-    }
-  }
-  const out = [];
-  for (const [label, target, name, func, args] of props) {
-    const inner = spec(name).funcArgsToScVals(func, args);
-    const op = new S.Contract(state.nectar.timelock).call('queue', ...spec('timelock').funcArgsToScVals('queue', { target, func, args: inner }));
-    const row = { label, target, func };
-    if (deployed) {
-      const tx = new S.TransactionBuilder(acct, { fee: '1000', networkPassphrase: PASSPHRASE }).addOperation(op).setTimeout(0).build();
-      const s = await server.simulateTransaction(tx);
-      if (S.rpc.Api.isSimulationError(s)) throw new Error(`${label}: queue simulation failed: ${s.error.split('\n')[0]}`);
-      row.xdr = S.rpc.assembleTransaction(tx, s).build().toXDR();
-      row.min_resource_fee = s.minResourceFee;
-    } else row.encoded_args = inner.length;
-    out.push(row);
-  }
-  return out;
+  return { line: n, label: l.label, params, xdr: ready.toXDR(), min_resource_fee: s.minResourceFee, valid_until: String(now + 72n * 3600n) };
 }
 
 // ------------------------------------------------------------------ main
@@ -582,34 +615,15 @@ const stateFile = path.join(ROOT, 'deployments', DRY ? 'mainnet-beta.dryrun.json
 
 if (VERIFY) {
   const state = JSON.parse(fs.readFileSync(path.join(ROOT, 'deployments', 'mainnet-beta.json'), 'utf8'));
-  const r = await verifyDeployed(state, state.accounts.deployer);
+  const r = await verifyDeployed(state, state.accounts.deployer, hashes);
   process.exit(Object.values(r).every(Boolean) ? 0 : 6);
 }
 
-if (EMIT_VENUES) {
-  const live = path.join(ROOT, 'deployments', 'mainnet-beta.json');
-  const deployed = fs.existsSync(live);
-  const state = JSON.parse(fs.readFileSync(deployed ? live : path.join(ROOT, 'deployments', 'mainnet-beta.dryrun.json'), 'utf8'));
-  if (!deployed) state.nectar = state.contracts; // dry-run ids (illustrative)
-  const probe = deployed ? state.accounts.deployer : CIRCLE_USDC_ISSUER;
-  const { fail, out } = await verifyExternal(probe);
-  const v = await verifyVenues(probe, out);
-  for (const f of [...fail, ...v.fail]) log(`  ✗ ${f}`);
-  log(`venue checks: ${JSON.stringify(v.out)}`);
-  if (fail.length || v.fail.length) { console.error('refusing: venue checks failed'); process.exit(4); }
-  const rows = await emitVenues(state, deployed, out, v.out);
-  console.log(JSON.stringify({ deployed, proposals: rows }, null, 2));
-  console.log(deployed
-    ? '\nSign each with 3 of the 5 admin signers and submit in order (sequence numbers are consecutive). After the 48h eta, execute the Timelock ids in the same order. Then add BLNT Fixed to the keeper\'s BLEND_POOLS.'
-    : '\nNot deployed yet: calls were encoded against dry-run ids only. Re-run after deployment for signable transactions.');
-  process.exit(0);
-}
-
-if (EMIT_LINE) {
+if (EMIT_N) {
   const state = JSON.parse(fs.readFileSync(path.join(ROOT, 'deployments', 'mainnet-beta.json'), 'utf8'));
-  const r = await emitHouseLine(state);
-  console.log(JSON.stringify({ ...r, params: { ...r.params, notional_cap: String(r.params.notional_cap), per_exec_cap: String(r.params.per_exec_cap), expiry: String(r.params.expiry) } }, null, 2));
-  console.log('\nSign with 3 of the 5 admin signers (e.g. Stellar Lab), submit, then `timelock.execute(id)` after the 48h eta.');
+  const r = await emitLine(state, EMIT_N);
+  console.log(JSON.stringify(r, (_, x) => (typeof x === 'bigint' ? x.toString() : x), 2));
+  console.log(`\nSign with 3 of the 5 admin signers and submit within 72h. Emit the next line only after this one is on chain. After the 48h eta anyone calls timelock.execute(id).`);
   process.exit(0);
 }
 
@@ -627,10 +641,20 @@ report.external = { addresses: EXTERNAL, usdc_sac: ext.usdc, xlm_sac: ext.xlm, c
 for (const f of fail) report.problems.push(f);
 log(`external checks: ${fail.length ? `${fail.length} problem(s)` : 'all verified'}`);
 for (const f of fail) log(`  ✗ ${f}`);
+// EURC, the Aquarius EURC pool and BLNT Fixed are wired at deploy time: their checks block --submit.
+const ven = await verifyVenues(deployer, ext);
+ext.eurc = ven.out.eurc;
+report.venues = ven.out;
+for (const f of ven.fail) { report.problems.push(f); fail.push(f); log(`  ✗ ${f}`); }
+log(`venue checks: ${ven.fail.length ? `${ven.fail.length} problem(s)` : 'all verified'}`);
 
 if (cfg) {
   report.accounts = { deployer: cfg.deployer, admin_multisig: cfg.admin_multisig, guardian_multisig: cfg.guardian_multisig };
-  for (const p of [...(await verifyMultisig('admin multisig', cfg.admin_multisig, 3, 5)), ...(await verifyMultisig('guardian multisig', cfg.guardian_multisig, 2, 3))]) report.problems.push(p);
+  const am = await verifyMultisig('admin multisig', cfg.admin_multisig, 3, 5);
+  const gm = await verifyMultisig('guardian multisig', cfg.guardian_multisig, 2, 3);
+  for (const p of [...(am.bad ?? am), ...(gm.bad ?? gm)]) report.problems.push(p);
+  const ak = am.keys ?? [], gk = gm.keys ?? [];
+  if (ak.some((k) => gk.includes(k)) || [...ak, ...gk].includes(cfg.deployer)) report.problems.push('admin, guardian and deployer signer sets must be disjoint');
   const d = await horizonAccount(cfg.deployer);
   if (!d) report.problems.push('deployer account does not exist on mainnet');
   else report.deployer_xlm = d.balances.find((b) => b.asset_type === 'native')?.balance;
@@ -640,9 +664,13 @@ if (cfg) {
 
 if (fail.length && !DRY) { console.error('refusing: external addresses did not verify'); process.exit(4); }
 
-const plan = buildPlan(deployer, cfg ?? { admin_multisig: deployer, guardian_multisig: deployer }, ext.usdc ? ext : { usdc: new S.Asset('USDC', CIRCLE_USDC_ISSUER).contractId(PASSPHRASE), xlm: S.Asset.native().contractId(PASSPHRASE) }, hashes);
+const plan = buildPlan(deployer, cfg ?? { admin_multisig: deployer, guardian_multisig: deployer }, ext.usdc ? ext : {
+  usdc: new S.Asset('USDC', CIRCLE_USDC_ISSUER).contractId(PASSPHRASE), xlm: S.Asset.native().contractId(PASSPHRASE),
+  eurc: new S.Asset('EURC', CIRCLE_EURC_ISSUER).contractId(PASSPHRASE),
+}, hashes);
 assertBetaPlan(plan);
-report.beta_invariants = { adapter: 'none (not deployed, set_adapter never called)', adapter_buffer_bps: 10_000, senior_cap: '20000 USDC', junior_cap: '5000 USDC', house_line: '5000 / 1000 via Timelock (ADR 0005)' };
+report.beta_invariants = { adapter: 'none (not deployed, set_adapter never called)', adapter_buffer_bps: 10_000, senior_cap: '20000 USDC', junior_cap: '5000 USDC',
+  lines: '2500 + 1500 + 1000, 1000 per execution, via Timelock one at a time (ADR 0005, 0007)', executors: 'one per line' };
 report.contracts = plan.contracts;
 report.pool_config = Object.fromEntries(Object.entries(plan.pool_config).map(([k, v]) => [k, String(v)]));
 
@@ -667,6 +695,13 @@ for (const st of plan.steps) {
     if ((await server.getLedgerEntries(key)).entries.length) { rec.status = 'already on mainnet'; continue; }
   }
   if (st.kind === 'deploy' && (await contractExists(st.id))) { rec.status = 'already deployed'; continue; }
+  // Resume: every wiring step precedes every handover, so a contract whose admin is already the
+  // Timelock had all its steps applied. Re-running them would fail (deployer is no longer admin).
+  if (st.kind === 'call' && (await contractExists(st.id))) {
+    const adm = st.name === SHIM ? await rawCall(deployer, st.id, 'admin').catch(() => null)
+      : (await rawCall(deployer, st.id, 'config').catch(() => null))?.admin;
+    if (adm === plan.contracts.timelock) { rec.status = 'already applied (handed over)'; continue; }
+  }
   const { tx, s } = await sim(deployer, op);
   if (S.rpc.Api.isSimulationError(s)) {
     rec.status = 'not simulatable yet';
@@ -696,10 +731,10 @@ report.simulated_resource_fee_stroops = totalFee.toString();
 
 if (!DRY) {
   report.nectar = { pool: plan.contracts.pool, operator_registry: plan.contracts.operator_registry, timelock: plan.contracts.timelock,
-    blend_liquidation_executor: plan.contracts.blend_liquidation_executor, aquarius_router_shim: plan.contracts.aquarius_router_shim };
-  report.assets = { usdc: ext.usdc, xlm: ext.xlm };
-  if (report.steps.every((r) => ['confirmed', 'already on mainnet', 'already deployed'].includes(r.status))) {
-    report.verification = await verifyDeployed(report, cfg.deployer);
+    executors: plan.contracts.executors, aquarius_router_shim: plan.contracts.aquarius_router_shim };
+  report.assets = { usdc: ext.usdc, xlm: ext.xlm, eurc: ext.eurc };
+  if (report.steps.every((r) => ['confirmed', 'already on mainnet', 'already deployed', 'already applied (handed over)'].includes(r.status))) {
+    report.verification = await verifyDeployed(report, cfg.deployer, hashes);
   }
 }
 

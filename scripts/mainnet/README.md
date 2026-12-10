@@ -21,8 +21,7 @@ NECTAR_MAINNET_RPC=https://mainnet.sorobanrpc.com node deploy-beta.mjs     # dry
 | `node deploy-beta.mjs` | **Dry run.** Checks the WASM against `FREEZE-NOTE.md`, verifies every external address on mainnet, encodes every call against the contract specs, and simulates what mainnet can simulate. Signs nothing, submits nothing. Writes `deployments/mainnet-beta.dryrun.json`. |
 | `node deploy-beta.mjs --submit --i-have-confirmation` | **Real deployment.** Refuses unless both flags are present, the config and key file are set, both multisigs have the right thresholds, and every check passed. Writes `deployments/mainnet-beta.json`. |
 | `node deploy-beta.mjs --verify` | On-chain checks of a deployed beta (`deployments/mainnet-beta.json`): `adapter()` = None, `supply_to_adapter` → #15, `adapter_buffer_bps` = 10000, caps 20,000 / 5,000, every admin = Timelock, Timelock admin = the multisig. Runs automatically right after a submission. Exit code 6 on any failure. |
-| `node deploy-beta.mjs --emit-house-line` | Prints the unsigned `Timelock.queue(pool, "create_line", …)` transaction for the admin multisig to sign. Reads `deployments/mainnet-beta.json`. |
-| `node deploy-beta.mjs --emit-venues` | Re-checks EURC, Aquarius EURC depth and BLNT Fixed on mainnet, then prints every venue proposal (EURC collateral and route, BLNT Fixed allowlist, three lines totalling 5,000) as unsigned Timelock `queue` transactions. Before deployment it only encodes them against dry-run ids. |
+| `node deploy-beta.mjs --emit-line N` | Prints the unsigned Timelock proposal for line N (1 = Blend Fixed V2/XLM 2,500, 2 = BLNT Fixed/XLM 1,500, 3 = BLNT Fixed/EURC 1,000), valid 72h. One at a time: emit the next only after the previous is on chain. Refuses duplicates (existing line or pending proposal for that executor). `--emit-house-line` = line 1. Reads `deployments/mainnet-beta.json`. |
 
 `--submit` without `--i-have-confirmation` exits with code 2 before anything else happens.
 

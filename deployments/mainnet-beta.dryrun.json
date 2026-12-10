@@ -1,12 +1,10 @@
 {
   "mode": "dry-run",
-  "at": "2026-12-10T11:16:35.618Z",
+  "at": "2026-12-10T13:59:46.125Z",
   "rpc": "https://rpc.lightsail.network",
-  "deployer": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
-  "stand_in_deployer": true,
-  "problems": [
-    "NECTAR_MAINNET_CONFIG not set: deployer / admin multisig / guardian multisig unknown (dry run uses a stand-in source)"
-  ],
+  "deployer": "GCP4WG4F5ZV44IECYAPKMJ3BLSBPM45S7LD7DJRBSWFN6C2M5EIKLWJ4",
+  "stand_in_deployer": false,
+  "problems": [],
   "steps": [
     {
       "label": "upload nectar_pool",
@@ -24,13 +22,13 @@
       "label": "upload timelock",
       "kind": "upload",
       "status": "simulated",
-      "min_resource_fee": "108753956"
+      "min_resource_fee": "109671169"
     },
     {
       "label": "upload blend_liquidation_executor",
       "kind": "upload",
       "status": "simulated",
-      "min_resource_fee": "217333785"
+      "min_resource_fee": "228109178"
     },
     {
       "label": "upload aquarius_router_shim",
@@ -57,7 +55,19 @@
       "error": "HostError: Error(Storage, MissingValue)"
     },
     {
-      "label": "blend-liquidation-executor",
+      "label": "executor-blend-xlm",
+      "kind": "deploy",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "executor-blnt-xlm",
+      "kind": "deploy",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "executor-blnt-eurc",
       "kind": "deploy",
       "status": "not simulatable yet",
       "error": "HostError: Error(Storage, MissingValue)"
@@ -70,6 +80,12 @@
     },
     {
       "label": "shim.set_venue(XLM→USDC)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "shim.set_venue(EURC→USDC)",
       "kind": "call",
       "status": "not simulatable yet",
       "error": "HostError: Error(Storage, MissingValue)"
@@ -99,13 +115,37 @@
       "error": "HostError: Error(Storage, MissingValue)"
     },
     {
+      "label": "pool.set_collateral(EURC)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
       "label": "pool.set_collateral_cap(XLM)",
       "kind": "call",
       "status": "not simulatable yet",
       "error": "HostError: Error(Storage, MissingValue)"
     },
     {
-      "label": "executor.set_route(XLM)",
+      "label": "pool.set_collateral_cap(EURC)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "executor-blend-xlm.set_route(XLM)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "executor-blnt-xlm.set_route(XLM)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "executor-blnt-eurc.set_route(EURC)",
       "kind": "call",
       "status": "not simulatable yet",
       "error": "HostError: Error(Storage, MissingValue)"
@@ -123,7 +163,19 @@
       "error": "HostError: Error(Storage, MissingValue)"
     },
     {
-      "label": "blend_liquidation_executor.set_admin(Timelock)",
+      "label": "blend_liquidation_executor CB46JD.set_admin(Timelock)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "blend_liquidation_executor CDFKIM.set_admin(Timelock)",
+      "kind": "call",
+      "status": "not simulatable yet",
+      "error": "HostError: Error(Storage, MissingValue)"
+    },
+    {
+      "label": "blend_liquidation_executor CBB4M7.set_admin(Timelock)",
       "kind": "call",
       "status": "not simulatable yet",
       "error": "HostError: Error(Storage, MissingValue)"
@@ -152,45 +204,67 @@
       "reflector_external": {
         "decimals": 14,
         "resolution": 300,
-        "xlm_price": "12022575962279",
-        "age_secs": "96"
+        "xlm_price": "11870784339218",
+        "age_secs": "287"
       },
       "reflector_dex": {
         "decimals": 14,
         "resolution": 300,
-        "xlm_price": "12015704707812",
-        "age_secs": "96"
+        "xlm_price": "11867673310081",
+        "age_secs": "287"
       },
       "blend_usdc_reserve_index": 1,
       "blend_xlm_reserve_index": 0,
       "blend_pool_oracle": "CCVTVW2CVA7JLH4ROQGP3CU4T3EXVCK66AZGSM4MUQPXAI4QHCZPOATS",
       "blend_pool_status": 3,
-      "soroswap_quote_1_xlm": "1198711",
+      "soroswap_quote_1_xlm": "1182888",
       "soroswap_xlm_usdc_pair": "CAM7DY53G63XA4AJRS24Z6VFYAFSSF76C3RZ45BE5YU3FQS5255OOABP",
-      "aquarius_quote_1_xlm": "1200580",
-      "aquarius_sell_xlm": "8329",
+      "aquarius_quote_1_xlm": "1187501",
+      "aquarius_sell_xlm": "8421",
       "aquarius_impact_bps": "3",
-      "soroswap_impact_bps": "4688"
+      "soroswap_impact_bps": "4709",
+      "eurc": "CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV"
     }
   },
+  "venues": {
+    "eurc": "CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV",
+    "reflector_eurc": "108470389325126",
+    "reflector_eurc_age": "297",
+    "aquarius_eurc_quote_1": "10794080",
+    "aquarius_eurc_vs_oracle_bps": "48",
+    "aquarius_eurc_impact_bps": "4",
+    "blnt_status": 0,
+    "blnt_open": true
+  },
+  "accounts": {
+    "deployer": "GCP4WG4F5ZV44IECYAPKMJ3BLSBPM45S7LD7DJRBSWFN6C2M5EIKLWJ4",
+    "admin_multisig": "GDBJHR3OUCROC5PWVBMBFWBMK2HUKYEJKIPKJUCCAE5NETHDDYSEWS5L",
+    "guardian_multisig": "GA4QTSUJL7ZEMFXRNZHAZ6ZIY744Z723YSDMZXJOCWLEH2N3QWVN7ZXJ"
+  },
+  "deployer_xlm": "250.0001000",
   "beta_invariants": {
     "adapter": "none (not deployed, set_adapter never called)",
     "adapter_buffer_bps": 10000,
     "senior_cap": "20000 USDC",
     "junior_cap": "5000 USDC",
-    "house_line": "5000 / 1000 via Timelock (ADR 0005)"
+    "lines": "2500 + 1500 + 1000, 1000 per execution, via Timelock one at a time (ADR 0005, 0007)",
+    "executors": "one per line"
   },
   "contracts": {
-    "timelock": "CDUZA6B2W6KPLHMSTQ5RJAFTSKH5454GLR7XNC2O5DRUXRGTEX4HS6ZM",
-    "operator_registry": "CA77V5W6JID4KIP2BDQPM3EYS3VQQ6VESW72V4M2CMXKBV7STYDOIZ7A",
-    "pool": "CC76MIDJZYWIVAIXXJ3BL2A7ABHGCXJ2X6T5X62BGTRUFXTEN6RB2RB2",
-    "blend_liquidation_executor": "CDQPRQHDSF5UREKWEL4YCIXSA3FTZNZO3OZ5H2Y77AJAGYYFT5PYWLH3",
-    "aquarius_router_shim": "CBNB3FKMG74LGQQU5VNIRUN7TC7OES3BO3QYPXWDGBMM7GXDEWX4QV3S"
+    "timelock": "CCCBPBV7R2FQHDEFLQNXYX3VPTEET7IB524VMBMT2PAOVFVCZYNXQHGK",
+    "operator_registry": "CAUCAP53K2TLW3ETD3TFSCXSIYMU2RA6MUEAMCUQOPF2DZKYFBS24WBW",
+    "pool": "CAQZFRQIYEZBKNGU5JPZPEW4XQYUPS7BXNFRW4MRYOHATXSPDO3B2LXU",
+    "executors": {
+      "blend_xlm": "CB46JDFLBEQNCLRPMPZGQ7RHZQ52IDQEJJMFVQZ6QGLT5UXMLX64ICXU",
+      "blnt_xlm": "CDFKIMVA567HUE4T44RIV3YZTVCQR5WA3X3VWEPWEBQVPA66UZGCMGFX",
+      "blnt_eurc": "CBB4M7OT35GMABLDVLFECS6BPG36WMRHXCF4GFFHHMNGF7IWXQK4QZHB"
+    },
+    "aquarius_router_shim": "CA5U4OSZDQDSO2OCMGL3BC4WZ6V5PFFAVTX67MMTEYMMQRVGPLEAZB2G"
   },
   "pool_config": {
     "usdc": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
-    "admin": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
-    "guardian": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    "admin": "GCP4WG4F5ZV44IECYAPKMJ3BLSBPM45S7LD7DJRBSWFN6C2M5EIKLWJ4",
+    "guardian": "GA4QTSUJL7ZEMFXRNZHAZ6ZIY744Z723YSDMZXJOCWLEH2N3QWVN7ZXJ",
     "senior_cap": "200000000000",
     "junior_cap": "50000000000",
     "senior_daily_limit": "100000000000",
@@ -206,5 +280,5 @@
     "premium_grace_secs": "86400",
     "adapter_buffer_bps": "10000"
   },
-  "simulated_resource_fee_stroops": "1321631016"
+  "simulated_resource_fee_stroops": "1333323622"
 }
