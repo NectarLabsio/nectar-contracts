@@ -19,6 +19,14 @@ The frozen commit and the optimized WASM hashes are recorded in `FREEZE-NOTE.md`
 
 Specification: [SPEC.md](./SPEC.md). Invariants mapped to tests: [INVARIANTS.md](./INVARIANTS.md). Threats and scenarios: [THREAT_MODEL.md](./THREAT_MODEL.md).
 
+### 1a. Added after the freeze
+
+| Contract | Source files | Functional LOC¹ | Why it's in scope |
+|---|---|---|---|
+| AquariusRouterShim | `contracts/aquarius-router-shim/src/lib.rs` | ~240 | Speaks the Soroswap router interface to the frozen executor and swaps on an Aquarius pool (contracts #51). Mainnet XLM/USDC depth is on Aquarius, not Soroswap. It holds collateral and USDC for the length of one swap. Not upgradeable; admin (Timelock) can only choose the pool for a token pair |
+
+The mainnet private beta runs it before this audit, bounded by the beta caps (5,000 notional, 1,000 per execution) and the executor's Reflector floor. Its WASM hash is pinned in `scripts/mainnet/deploy-beta.mjs` (`SHIM_SHA256`). The five frozen hashes are unchanged.
+
 ## 2. Out of scope
 
 | Item | Why |
@@ -38,7 +46,8 @@ Specification: [SPEC.md](./SPEC.md). Invariants mapped to tests: [INVARIANTS.md]
 3. **Adapter accounting** (`adapter.rs`): principal versus yield cash, `harvest` booking only what arrives, buffer computation, write-down.
 4. **Executor auth and swap** (`blend-liquidation-executor`): the pre-authorized collateral transfer to the Soroswap pair, `min_out` from Reflector, and returning the whole USDC balance.
 5. **Timelock self-dispatch**: `apply_self` and delay floors; the operation is removed before the call and stays queued if the call fails.
-6. **Oracle condition logic**: staleness, decimal normalisation, and the case where the DEX feed is missing.
+6. **AquariusRouterShim**: that the executor's single pre-authorized transfer cannot be redirected; the nested `authorize_as_current_contract` for the pool's pull; balance-delta output measurement; that nothing can be left in or pulled from the shim by a third party.
+7. **Oracle condition logic**: staleness, decimal normalisation, and the case where the DEX feed is missing.
 
 ## 4. Deployment wiring (testnet now, mainnet after the audit)
 
@@ -59,6 +68,8 @@ Specification: [SPEC.md](./SPEC.md). Invariants mapped to tests: [INVARIANTS.md]
 | Blend v2 pool | Code hash `a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e` (official v2.0.0 release). Mainnet v2 Fixed `CAJJZSGMMM3PD7N33TAPHGBUGTB43OC73HVIK2L2G6BNGGGYOSSYBXBD` and v2.1 Fixed `CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO` run this exact hash | `submit_with_allowance` behaves as in the tested WASM; fill, repay and withdraw work in one submit from a contract |
 | Reflector | External `CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN`, DEX `CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M` | SEP-40 `lastprice` and `decimals`; two independent feeds |
 | Soroswap router | soroswap/core | `swap_exact_tokens_for_tokens` with `to.require_auth()` and the pair transfer inside the router |
+| Aquarius pools | XLM/USDC concentrated `CBBMQBNHB2FYVZYV7VNHOJHUMTFJLR4PUMRVQYNW6RHIKZO2NQMIBUCV`, EURC/USDC concentrated `CDTSE6RLRI7ZO25JSER6E4SQR4PHJJNONEGS5HDJ3Y6LAKECRZKYN5CA` | `swap(user, in_idx, out_idx, in, out_min)` requires `user` auth and pulls input with one `token_in.transfer(user, pool, in)` (recorded on mainnet for both pool types) |
+| Blend v2 forks | BLNT V3 pool WASM `0e4f8f45…` (BLNT Fixed `CACSQWCMKG45TUHCQ3LXHOB7YEEJH4W376ZHQPXH2IZ3TE4NJHFZMCY7`, no access controller); Templar Precept `acf7a128…` | Same `submit_with_allowance` / liquidation interface as Blend v2; tested unchanged in `harness/blend` |
 | USDC | Circle SAC | Standard SEP-41 token; no fee-on-transfer, no rebasing |
 
 ## 6. What changed from v1 (`audit-freeze-v1`)
