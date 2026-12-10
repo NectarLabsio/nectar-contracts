@@ -717,3 +717,352 @@ fn venue_proposals_then_eurc_liquidation_on_blnt_v3() {
     assert!(market.get_positions(&user).liabilities.get(0).unwrap_or(0) < liab0);
     assert!(tok.balance(&pool_id) >= nectar.obligations());
 }
+
+/// earnUSDC-shaped vault for the Precept test: SEP-41 share token (13 decimals) plus `redeem`.
+mod vault {
+    use soroban_sdk::{contract, contractimpl, symbol_short, token, Address, Env, String};
+    #[contract]
+    pub struct MockVault;
+    #[contractimpl]
+    impl MockVault {
+        pub fn init(env: Env, asset: Address, num: i128, den: i128) {
+            env.storage()
+                .instance()
+                .set(&symbol_short!("asset"), &asset);
+            env.storage()
+                .instance()
+                .set(&symbol_short!("rate"), &(num, den));
+        }
+        pub fn set_rate(env: Env, num: i128, den: i128) {
+            env.storage()
+                .instance()
+                .set(&symbol_short!("rate"), &(num, den));
+        }
+        pub fn mint(env: Env, to: Address, amount: i128) {
+            let b = Self::balance(env.clone(), to.clone());
+            env.storage().persistent().set(&to, &(b + amount));
+        }
+        pub fn balance(env: Env, id: Address) -> i128 {
+            env.storage().persistent().get(&id).unwrap_or(0)
+        }
+        pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+            from.require_auth();
+            let fb = Self::balance(env.clone(), from.clone());
+            assert!(fb >= amount, "balance");
+            env.storage().persistent().set(&from, &(fb - amount));
+            Self::mint(env, to, amount);
+        }
+        pub fn decimals(_env: Env) -> u32 {
+            13
+        }
+        pub fn name(env: Env) -> String {
+            String::from_str(&env, "earnUSDC")
+        }
+        pub fn symbol(env: Env) -> String {
+            String::from_str(&env, "earnUSDC")
+        }
+        pub fn query_asset(env: Env) -> Address {
+            env.storage()
+                .instance()
+                .get(&symbol_short!("asset"))
+                .unwrap()
+        }
+        pub fn preview_redeem(env: Env, shares: i128) -> i128 {
+            let (n, d): (i128, i128) = env
+                .storage()
+                .instance()
+                .get(&symbol_short!("rate"))
+                .unwrap();
+            shares * n / d
+        }
+        pub fn redeem(
+            env: Env,
+            shares: i128,
+            receiver: Address,
+            owner: Address,
+            operator: Address,
+        ) -> i128 {
+            operator.require_auth();
+            assert_eq!(operator, owner);
+            let ob = Self::balance(env.clone(), owner.clone());
+            assert!(ob >= shares, "shares");
+            env.storage().persistent().set(&owner, &(ob - shares));
+            let out = Self::preview_redeem(env.clone(), shares);
+            token::TokenClient::new(&env, &Self::query_asset(env.clone())).transfer(
+                &env.current_contract_address(),
+                &receiver,
+                &out,
+            );
+            out
+        }
+    }
+}
+
+/// Precept venue (contracts #57): an earnUSDC-collateralized borrower on the Precept pool WASM is
+/// liquidated through the unchanged executor and shim, with the seized shares redeemed for USDC
+/// by VaultRedeemPool. The executor's floor uses Reflector `Other("USDC")` as a proxy price.
+#[test]
+fn precept_earnusdc_liquidation_through_vault_redeem() {
+    use aquarius_router_shim::{AquariusRouterShim, AquariusRouterShimClient};
+    use soroban_sdk::Symbol;
+    use vault_redeem_pool::VaultRedeemPool;
+    const SH: i128 = 10_000_000_000_000; // 13-decimal share
+
+    let env = env();
+    let deployer = Address::generate(&env);
+    let usdc = env
+        .register_stellar_asset_contract_v2(deployer.clone())
+        .address();
+    let blnd = env
+        .register_stellar_asset_contract_v2(deployer.clone())
+        .address();
+    let usdc_admin = StellarAssetClient::new(&env, &usdc);
+    let earn_id = env.register(vault::MockVault, ());
+    let earn = vault::MockVaultClient::new(&env, &earn_id);
+    earn.init(&usdc, &10_230, &10_000_000_000); // 1 share → 1.023 USDC
+    usdc_admin.mint(&earn_id, &(1_000_000 * U));
+    let oracle_id = env.register(mocks::Oracle, ());
+    let oracle = mocks::OracleClient::new(&env, &oracle_id);
+    let usdc_sym = OracleAsset::Other(Symbol::new(&env, "USDC"));
+    let set_prices = |earn_px: i128| {
+        oracle.set(&OracleAsset::Stellar(usdc.clone()), &1_0000000);
+        oracle.set(&OracleAsset::Stellar(earn_id.clone()), &earn_px); // Precept's own oracle
+        oracle.set(&usdc_sym, &1_0000000); // Reflector external Other("USDC")
+    };
+    set_prices(1_0230000);
+
+    // --- Precept pool with USDC (7 decimals) and earnUSDC (13 decimals).
+    env.cost_estimate().budget().reset_unlimited();
+    let backstop = env.register(backstops::PreceptBackstop, ());
+    let market_id = env.register(
+        precept::WASM,
+        (
+            deployer.clone(),
+            String::from_str(&env, "earnusdc"),
+            oracle_id.clone(),
+            0u32,
+            4u32,
+            1_0000000i128,
+            backstop,
+            blnd,
+        ),
+    );
+    let market = precept::Client::new(&env, &market_id);
+    for (i, (a, dec)) in [(usdc.clone(), 7u32), (earn_id.clone(), 13u32)]
+        .iter()
+        .enumerate()
+    {
+        market.queue_set_reserve(
+            a,
+            &precept::ReserveConfig {
+                decimals: *dec,
+                c_factor: 0_7500000,
+                l_factor: 0_7500000,
+                util: 0_7500000,
+                max_util: 0_9500000,
+                r_base: 0_0100000,
+                r_one: 0_0500000,
+                r_two: 0_5000000,
+                r_three: 1_5000000,
+                reactivity: 0_0000020,
+                index: i as u32,
+                supply_cap: i128::MAX / 4,
+                enabled: true,
+                min_position: 0,
+            },
+        );
+        market.set_reserve(a);
+    }
+    market.set_status(&0);
+    let submit = |who: &Address, kind: u32, asset: &Address, amount: i128| {
+        env.cost_estimate().budget().reset_unlimited();
+        market.submit(
+            who,
+            who,
+            who,
+            &vec![
+                &env,
+                precept::Request {
+                    request_type: kind,
+                    address: asset.clone(),
+                    amount,
+                },
+            ],
+        );
+    };
+    let lender = Address::generate(&env);
+    usdc_admin.mint(&lender, &(20_000 * U));
+    submit(&lender, 0, &usdc, 20_000 * U);
+    // 1,000 shares at 1.023 × 0.75 = 767 of collateral value; 560 owed ÷ 0.75 = 747 (HF 1.03).
+    let user = Address::generate(&env);
+    earn.mint(&user, &(1_000 * SH));
+    submit(&user, 2, &earn_id, 1_000 * SH);
+    submit(&user, 4, &usdc, 560 * U);
+    env.cost_estimate().budget().reset_default();
+
+    // --- Nectar core, beta-shaped.
+    let admin = Address::generate(&env);
+    let guardian = Address::generate(&env);
+    let pool_id = env.register(
+        NectarPool,
+        (PoolConfig {
+            usdc: usdc.clone(),
+            admin: admin.clone(),
+            guardian: guardian.clone(),
+            senior_cap: 20_000 * U,
+            junior_cap: 5_000 * U,
+            senior_daily_limit: 10_000 * U,
+            cooldown_secs: 3_600,
+            min_coverage_bps: 1_000,
+            min_junior_ratio_bps: 1_000,
+            fee_base_bps: 0,
+            fee_premium_bps: 1_500,
+            fee_discount_bps: 1_000,
+            keeper_bps: 1_000,
+            junior_weight: 3,
+            capacity_bps: 10_000,
+            premium_grace_secs: 86_400,
+            adapter_buffer_bps: 10_000,
+        },),
+    );
+    let nectar = NectarPoolClient::new(&env, &pool_id);
+    let reg_id = env.register(
+        OperatorRegistry,
+        (RegConfig {
+            admin: admin.clone(),
+            guardian: guardian.clone(),
+            usdc: usdc.clone(),
+            min_bond: 1_000 * U,
+            unbonding_secs: 7 * 86_400,
+        },),
+    );
+    let reg = OperatorRegistryClient::new(&env, &reg_id);
+    reg.set_pool(&pool_id);
+    nectar.set_registry(&reg_id);
+    nectar.set_oracles(&Oracles {
+        external: oracle_id.clone(),
+        dex: oracle_id.clone(),
+    });
+    let ex_id = env.register(
+        BlendLiquidationExecutor,
+        (ExConfig {
+            pool: pool_id.clone(),
+            usdc: usdc.clone(),
+            admin: admin.clone(),
+            reflector: oracle_id.clone(),
+            blend_pools: vec![&env, market_id.clone()],
+        },),
+    );
+    let ex = blend_liquidation_executor::BlendLiquidationExecutorClient::new(&env, &ex_id);
+    let shim_id = env.register(AquariusRouterShim, (admin.clone(),));
+    let shim = AquariusRouterShimClient::new(&env, &shim_id);
+    let vrp_id = env.register(VaultRedeemPool, (earn_id.clone(),));
+    // Venue wiring as Timelock proposals would do it.
+    nectar.set_collateral(
+        &earn_id,
+        &CollateralConfig {
+            external_asset: usdc_sym.clone(),
+            dex_feed: DexFeed::Disabled,
+            max_deviation_bps: 500,
+            max_staleness_secs: 600,
+        },
+    );
+    nectar.set_collateral_cap(&earn_id, &(1_000 * U));
+    shim.set_venue(&earn_id, &usdc, &vrp_id);
+    ex.set_route(
+        &earn_id,
+        &Route {
+            router: shim_id.clone(),
+            oracle_asset: ExAsset::Other(Symbol::new(&env, "USDC")),
+            max_slippage_bps: 200,
+            max_staleness_secs: 600,
+        },
+    );
+    let junior = Address::generate(&env);
+    usdc_admin.mint(&junior, &(5_000 * U));
+    nectar.junior_deposit(&junior, &(5_000 * U));
+    let op = Address::generate(&env);
+    usdc_admin.mint(&op, &(1_000 * U));
+    reg.register(&op, &String::from_str(&env, "keeper-1"), &(1_000 * U));
+    let line = nectar.create_line(&LineParams {
+        market: market_id.clone(),
+        collateral: earn_id.clone(),
+        executor: ex_id.clone(),
+        mode: Mode::Atomic,
+        notional_cap: 1_000 * U,
+        per_exec_cap: 1_000 * U,
+        haircut_bps: 1_000,
+        discount_floor_bps: 200,
+        premium_bps_per_year: 0,
+        payer: None,
+        expiry: env.ledger().timestamp() + 365 * 86_400,
+    });
+
+    // --- The vault marks down to 0.99 (still above the 0.98 floor): HF 742 / 747 = 0.99.
+    let l = env.ledger().get();
+    env.ledger().set(LedgerInfo {
+        timestamp: l.timestamp + 50,
+        sequence_number: l.sequence_number + 10,
+        ..l
+    });
+    earn.set_rate(&9_900, &10_000_000_000);
+    set_prices(0_9900000);
+    env.cost_estimate().budget().reset_unlimited();
+    let mut pct = 100u32;
+    let auction = loop {
+        match market.try_new_auction(
+            &0,
+            &user,
+            &vec![&env, usdc.clone()],
+            &vec![&env, earn_id.clone()],
+            &pct,
+        ) {
+            Ok(Ok(a)) => break a,
+            _ if pct > 1 => pct -= 1,
+            _ => panic!("no valid liquidation size"),
+        }
+    };
+    let l = env.ledger().get();
+    env.ledger().set(LedgerInfo {
+        timestamp: l.timestamp + 1_000,
+        sequence_number: l.sequence_number + 200,
+        ..l
+    });
+    set_prices(0_9900000);
+    let bid = auction.bid.get(usdc.clone()).unwrap();
+    let repay = bid * 102 / 100;
+    let tok = TokenClient::new(&env, &usdc);
+    let cash0 = tok.balance(&pool_id);
+    let liab0 = market.get_positions(&user).liabilities.get(0).unwrap();
+    let params = FillParams {
+        blend_pool: market_id.clone(),
+        user: user.clone(),
+        fill_pct: 100,
+        collateral: earn_id.clone(),
+        repay,
+        deadline: env.ledger().timestamp() + 60,
+    }
+    .to_xdr(&env);
+    // A vault paying under the 0.98 floor: the whole execution reverts and nothing moves.
+    earn.set_rate(&9_700, &10_000_000_000);
+    env.cost_estimate().budget().reset_unlimited();
+    assert!(nectar.try_execute(&line, &op, &repay, &params).is_err());
+    assert_eq!(tok.balance(&pool_id), cash0);
+    earn.set_rate(&9_900, &10_000_000_000);
+    env.cost_estimate().budget().reset_unlimited();
+    let profit = nectar.execute(&line, &op, &repay, &params);
+    std::println!("precept earnUSDC: pct {pct}, bid {bid}, profit {profit}");
+
+    assert!(profit > 0, "profit {profit}");
+    assert_eq!(tok.balance(&pool_id), cash0 + profit - tok.balance(&op));
+    for (who, name) in [
+        (&ex_id, "executor"),
+        (&shim_id, "shim"),
+        (&vrp_id, "vault adapter"),
+    ] {
+        assert_eq!(tok.balance(who), 0, "{name} holds no USDC");
+        assert_eq!(earn.balance(who), 0, "{name} holds no shares");
+    }
+    assert!(market.get_positions(&user).liabilities.get(0).unwrap_or(0) < liab0);
+    assert!(tok.balance(&pool_id) >= nectar.obligations());
+}

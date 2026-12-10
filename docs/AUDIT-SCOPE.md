@@ -24,8 +24,9 @@ Specification: [SPEC.md](./SPEC.md). Invariants mapped to tests: [INVARIANTS.md]
 | Contract | Source files | Functional LOC¹ | Why it's in scope |
 |---|---|---|---|
 | AquariusRouterShim | `contracts/aquarius-router-shim/src/lib.rs` | ~240 | Speaks the Soroswap router interface to the frozen executor and swaps on an Aquarius pool (contracts #51). Mainnet XLM/USDC depth is on Aquarius, not Soroswap. It holds collateral and USDC for the length of one swap. Not upgradeable; admin (Timelock) can only choose the pool for a token pair |
+| VaultRedeemPool | `contracts/vault-redeem-pool/src/lib.rs` | ~97 | Aquarius pool interface over a SEP-56-style vault's `redeem`, so the shim can exit vault-share collateral (Templar Precept's earnUSDC) for USDC (contracts #57). Immutable, no admin. Holds shares only inside one call. **Not deployed in the beta**: the Precept venue goes live only after this audit |
 
-The mainnet private beta runs it before this audit, bounded by the beta caps (5,000 notional, 1,000 per execution) and the executor's Reflector floor. Its WASM hash is pinned in `scripts/mainnet/deploy-beta.mjs` (`SHIM_SHA256`). The five frozen hashes are unchanged.
+The mainnet private beta runs AquariusRouterShim before this audit, bounded by the beta caps (5,000 notional, 1,000 per execution) and the executor's Reflector floor. Its WASM hash is pinned in `scripts/mainnet/deploy-beta.mjs` (`SHIM_SHA256`). The five frozen hashes are unchanged.
 
 ## 2. Out of scope
 
@@ -47,7 +48,8 @@ The mainnet private beta runs it before this audit, bounded by the beta caps (5,
 4. **Executor auth and swap** (`blend-liquidation-executor`): the pre-authorized collateral transfer to the Soroswap pair, `min_out` from Reflector, and returning the whole USDC balance.
 5. **Timelock self-dispatch**: `apply_self` and delay floors; the operation is removed before the call and stays queued if the call fails.
 6. **AquariusRouterShim**: that the executor's single pre-authorized transfer cannot be redirected; the nested `authorize_as_current_contract` for the pool's pull; balance-delta output measurement; that nothing can be left in or pulled from the shim by a third party.
-7. **Oracle condition logic**: staleness, decimal normalisation, and the case where the DEX feed is missing.
+7. **VaultRedeemPool**: the one-way index check, that the shares pulled are exactly those redeemed, balance-delta output against `out_min`, and the use of a USDC price as the executor's floor for vault shares.
+8. **Oracle condition logic**: staleness, decimal normalisation, and the case where the DEX feed is missing.
 
 ## 4. Deployment wiring (testnet now, mainnet after the audit)
 
