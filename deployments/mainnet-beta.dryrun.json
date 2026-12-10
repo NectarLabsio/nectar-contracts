@@ -1,6 +1,6 @@
 {
   "mode": "dry-run",
-  "at": "2026-12-10T10:23:05.077Z",
+  "at": "2026-12-10T11:16:35.618Z",
   "rpc": "https://rpc.lightsail.network",
   "deployer": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
   "stand_in_deployer": true,
@@ -152,25 +152,25 @@
       "reflector_external": {
         "decimals": 14,
         "resolution": 300,
-        "xlm_price": "12029376835401",
-        "age_secs": "186"
+        "xlm_price": "12022575962279",
+        "age_secs": "96"
       },
       "reflector_dex": {
         "decimals": 14,
         "resolution": 300,
-        "xlm_price": "12028385603400",
-        "age_secs": "186"
+        "xlm_price": "12015704707812",
+        "age_secs": "96"
       },
       "blend_usdc_reserve_index": 1,
       "blend_xlm_reserve_index": 0,
       "blend_pool_oracle": "CCVTVW2CVA7JLH4ROQGP3CU4T3EXVCK66AZGSM4MUQPXAI4QHCZPOATS",
       "blend_pool_status": 3,
-      "soroswap_quote_1_xlm": "1198965",
+      "soroswap_quote_1_xlm": "1198711",
       "soroswap_xlm_usdc_pair": "CAM7DY53G63XA4AJRS24Z6VFYAFSSF76C3RZ45BE5YU3FQS5255OOABP",
-      "aquarius_quote_1_xlm": "1201293",
-      "aquarius_sell_xlm": "8324",
+      "aquarius_quote_1_xlm": "1200580",
+      "aquarius_sell_xlm": "8329",
       "aquarius_impact_bps": "3",
-      "soroswap_impact_bps": "4689"
+      "soroswap_impact_bps": "4688"
     }
   },
   "beta_invariants": {

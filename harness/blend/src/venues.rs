@@ -405,3 +405,315 @@ fn house_line_liquidation_on_blnt_v3_pool() {
         }
     );
 }
+
+/// The post-deploy venue proposals (contracts #53), applied in order as the Timelock would:
+/// EURC collateral with the external feed only, the Aquarius EURC route, BLNT Fixed allowlisted
+/// next to Blend Fixed V2, and three lines whose notional sums to the beta's 5,000. Then an
+/// EURC-collateral borrower on the BLNT V3 pool is liquidated through the EURC line.
+#[test]
+fn venue_proposals_then_eurc_liquidation_on_blnt_v3() {
+    use aquarius_router_shim::{AquariusRouterShim, AquariusRouterShimClient};
+    use soroban_sdk::Symbol;
+
+    let env = env();
+    let deployer = Address::generate(&env);
+    let usdc = env
+        .register_stellar_asset_contract_v2(deployer.clone())
+        .address();
+    let xlm = env
+        .register_stellar_asset_contract_v2(deployer.clone())
+        .address();
+    let eurc = env
+        .register_stellar_asset_contract_v2(deployer.clone())
+        .address();
+    let blnt_tkn = env
+        .register_stellar_asset_contract_v2(deployer.clone())
+        .address();
+    let usdc_admin = StellarAssetClient::new(&env, &usdc);
+    let eurc_admin = StellarAssetClient::new(&env, &eurc);
+    let oracle_id = env.register(mocks::Oracle, ());
+    let oracle = mocks::OracleClient::new(&env, &oracle_id);
+    let eur_sym = OracleAsset::Other(Symbol::new(&env, "EURC"));
+    let set_prices = |eur: i128| {
+        oracle.set(&OracleAsset::Stellar(usdc.clone()), &1_0000000);
+        oracle.set(&OracleAsset::Stellar(xlm.clone()), &0_1200000);
+        oracle.set(&OracleAsset::Stellar(eurc.clone()), &eur); // BLNT pool's own oracle
+        oracle.set(&eur_sym, &eur); // Reflector external: Other("EURC")
+    };
+    set_prices(1_0800000);
+
+    // --- BLNT V3 pool with USDC, XLM and EURC reserves.
+    env.cost_estimate().budget().reset_unlimited();
+    let backstop = env.register(backstops::BlntBackstop, ());
+    let market_id = env.register(
+        blnt::WASM,
+        (
+            deployer.clone(),
+            String::from_str(&env, "blnt-fixed"),
+            oracle_id.clone(),
+            0_1000000u32,
+            4u32,
+            1_0000000i128,
+            backstop,
+            blnt_tkn,
+            Option::<Address>::None,
+        ),
+    );
+    let market = blnt::Client::new(&env, &market_id);
+    for (i, a) in [usdc.clone(), xlm.clone(), eurc.clone()].iter().enumerate() {
+        market.queue_set_reserve(
+            a,
+            &blnt::ReserveConfig {
+                decimals: 7,
+                c_factor: 0_7500000,
+                l_factor: 0_7500000,
+                util: 0_7500000,
+                max_util: 0_9500000,
+                r_base: 0_0100000,
+                r_one: 0_0500000,
+                r_two: 0_5000000,
+                r_three: 1_5000000,
+                reactivity: 0_0000020,
+                index: i as u32,
+                supply_cap: 100_000_000_0000000,
+                enabled: true,
+            },
+        );
+        market.set_reserve(a);
+    }
+    market.set_status(&0);
+    let submit = |who: &Address, kind: u32, asset: &Address, amount: i128| {
+        env.cost_estimate().budget().reset_unlimited();
+        market.submit(
+            who,
+            who,
+            who,
+            &vec![
+                &env,
+                blnt::Request {
+                    request_type: kind,
+                    address: asset.clone(),
+                    amount,
+                },
+            ],
+        );
+    };
+    let lender = Address::generate(&env);
+    usdc_admin.mint(&lender, &(20_000 * U));
+    submit(&lender, 0, &usdc, 20_000 * U);
+    // 1,000 EURC at 1.08 × 0.75 = 810 of collateral value; 550 USDC owed ÷ 0.75 = 733 (HF 1.10).
+    let user = Address::generate(&env);
+    eurc_admin.mint(&user, &(1_000 * U));
+    submit(&user, 2, &eurc, 1_000 * U);
+    submit(&user, 4, &usdc, 550 * U);
+    env.cost_estimate().budget().reset_default();
+
+    // --- Nectar core as deployed for the beta (admin stands in for the Timelock).
+    let admin = Address::generate(&env);
+    let guardian = Address::generate(&env);
+    let pool_id = env.register(
+        NectarPool,
+        (PoolConfig {
+            usdc: usdc.clone(),
+            admin: admin.clone(),
+            guardian: guardian.clone(),
+            senior_cap: 20_000 * U,
+            junior_cap: 5_000 * U,
+            senior_daily_limit: 10_000 * U,
+            cooldown_secs: 3_600,
+            min_coverage_bps: 1_000,
+            min_junior_ratio_bps: 1_000,
+            fee_base_bps: 0,
+            fee_premium_bps: 1_500,
+            fee_discount_bps: 1_000,
+            keeper_bps: 1_000,
+            junior_weight: 3,
+            capacity_bps: 10_000,
+            premium_grace_secs: 86_400,
+            adapter_buffer_bps: 10_000,
+        },),
+    );
+    let nectar = NectarPoolClient::new(&env, &pool_id);
+    let reg_id = env.register(
+        OperatorRegistry,
+        (RegConfig {
+            admin: admin.clone(),
+            guardian: guardian.clone(),
+            usdc: usdc.clone(),
+            min_bond: 1_000 * U,
+            unbonding_secs: 7 * 86_400,
+        },),
+    );
+    let reg = OperatorRegistryClient::new(&env, &reg_id);
+    reg.set_pool(&pool_id);
+    nectar.set_registry(&reg_id);
+    nectar.set_oracles(&Oracles {
+        external: oracle_id.clone(),
+        dex: oracle_id.clone(),
+    });
+    let blend_fixed_v2 = Address::generate(&env); // stand-in: only its allowlist entry matters here
+    let ex_id = env.register(
+        BlendLiquidationExecutor,
+        (ExConfig {
+            pool: pool_id.clone(),
+            usdc: usdc.clone(),
+            admin: admin.clone(),
+            reflector: oracle_id.clone(),
+            blend_pools: vec![&env, blend_fixed_v2.clone()],
+        },),
+    );
+    let ex = blend_liquidation_executor::BlendLiquidationExecutorClient::new(&env, &ex_id);
+    let shim_id = env.register(AquariusRouterShim, (admin.clone(),));
+    let shim = AquariusRouterShimClient::new(&env, &shim_id);
+    // Deploy-time XLM config (deploy-beta): collateral, cap, route through the shim.
+    nectar.set_collateral(
+        &xlm,
+        &CollateralConfig {
+            external_asset: OracleAsset::Stellar(xlm.clone()),
+            dex_feed: DexFeed::Disabled,
+            max_deviation_bps: 500,
+            max_staleness_secs: 600,
+        },
+    );
+    nectar.set_collateral_cap(&xlm, &(5_000 * U));
+    let junior = Address::generate(&env);
+    usdc_admin.mint(&junior, &(5_000 * U));
+    nectar.junior_deposit(&junior, &(5_000 * U));
+    let senior = Address::generate(&env);
+    usdc_admin.mint(&senior, &(10_000 * U));
+    nectar.deposit(&senior, &(10_000 * U));
+    let op = Address::generate(&env);
+    usdc_admin.mint(&op, &(1_000 * U));
+    reg.register(&op, &String::from_str(&env, "keeper-1"), &(1_000 * U));
+
+    // --- The venue proposals, in queue order.
+    let aq_id = env.register(mocks::Aquarius, ());
+    let aq = mocks::AquariusClient::new(&env, &aq_id);
+    let toks = if eurc < usdc {
+        vec![&env, eurc.clone(), usdc.clone()]
+    } else {
+        vec![&env, usdc.clone(), eurc.clone()]
+    };
+    aq.init(&toks, &1, &1);
+    usdc_admin.mint(&aq_id, &(100_000 * U));
+    // 1. EURC collateral: external feed only (the Reflector DEX feed has no EURC).
+    nectar.set_collateral(
+        &eurc,
+        &CollateralConfig {
+            external_asset: eur_sym.clone(),
+            dex_feed: DexFeed::Disabled,
+            max_deviation_bps: 500,
+            max_staleness_secs: 600,
+        },
+    );
+    // 2. Caps: XLM 4,000, EURC 1,000 (5,000 in total).
+    nectar.set_collateral_cap(&xlm, &(4_000 * U));
+    nectar.set_collateral_cap(&eurc, &(1_000 * U));
+    // 3. Aquarius EURC venue on the shim; 4. EURC route on the executor.
+    shim.set_venue(&eurc, &usdc, &aq_id);
+    ex.set_route(
+        &eurc,
+        &Route {
+            router: shim_id.clone(),
+            oracle_asset: ExAsset::Other(Symbol::new(&env, "EURC")),
+            max_slippage_bps: 200,
+            max_staleness_secs: 600,
+        },
+    );
+    // 5. BLNT Fixed next to Blend Fixed V2.
+    ex.set_blend_pools(&vec![&env, blend_fixed_v2.clone(), market_id.clone()]);
+    // 6-8. Lines.
+    let line = |market: &Address, coll: &Address, cap: i128| LineParams {
+        market: market.clone(),
+        collateral: coll.clone(),
+        executor: ex_id.clone(),
+        mode: Mode::Atomic,
+        notional_cap: cap,
+        per_exec_cap: 1_000 * U,
+        haircut_bps: 1_000,
+        discount_floor_bps: 200,
+        premium_bps_per_year: 0,
+        payer: None,
+        expiry: env.ledger().timestamp() + 365 * 86_400,
+    };
+    let l_blend_xlm = nectar.create_line(&line(&blend_fixed_v2, &xlm, 2_500 * U));
+    let l_blnt_xlm = nectar.create_line(&line(&market_id, &xlm, 1_500 * U));
+    let l_blnt_eurc = nectar.create_line(&line(&market_id, &eurc, 1_000 * U));
+    assert_eq!((l_blend_xlm, l_blnt_xlm, l_blnt_eurc), (1, 2, 3));
+    // Collateral caps bind: no more XLM or EURC notional fits.
+    assert!(
+        nectar.try_create_line(&line(&market_id, &xlm, 1)).is_err(),
+        "XLM cap 4,000 is full"
+    );
+    assert!(
+        nectar.try_create_line(&line(&market_id, &eurc, 1)).is_err(),
+        "EURC cap 1,000 is full"
+    );
+
+    // --- EUR falls 1.08 → 0.95: collateral value 712 against 733 (HF 0.97).
+    let l = env.ledger().get();
+    env.ledger().set(LedgerInfo {
+        timestamp: l.timestamp + 50,
+        sequence_number: l.sequence_number + 10,
+        ..l
+    });
+    set_prices(0_9500000);
+    env.cost_estimate().budget().reset_unlimited();
+    let mut pct = 100u32;
+    let auction = loop {
+        match market.try_new_auction(
+            &0,
+            &user,
+            &vec![&env, usdc.clone()],
+            &vec![&env, eurc.clone()],
+            &pct,
+        ) {
+            Ok(Ok(a)) => break a,
+            _ if pct > 1 => pct -= 1,
+            _ => panic!("no valid liquidation size"),
+        }
+    };
+    let l = env.ledger().get();
+    env.ledger().set(LedgerInfo {
+        timestamp: l.timestamp + 1_000,
+        sequence_number: l.sequence_number + 200,
+        ..l
+    });
+    set_prices(0_9500000);
+    let bid = auction.bid.get(usdc.clone()).unwrap();
+    let repay = bid * 102 / 100;
+    aq.init(&toks, &9_450, &10_000); // market 0.945 vs oracle 0.95 (floor 0.931)
+    let tok = TokenClient::new(&env, &usdc);
+    let cash0 = tok.balance(&pool_id);
+    let liab0 = market.get_positions(&user).liabilities.get(0).unwrap();
+    let params = FillParams {
+        blend_pool: market_id.clone(),
+        user: user.clone(),
+        fill_pct: 100,
+        collateral: eurc.clone(),
+        repay,
+        deadline: env.ledger().timestamp() + 60,
+    }
+    .to_xdr(&env);
+    env.cost_estimate().budget().reset_unlimited();
+    let profit = nectar.execute(&l_blnt_eurc, &op, &repay, &params);
+    std::println!("blnt eurc: pct {pct}, bid {bid}, profit {profit}");
+
+    assert!(profit > 0, "profit {profit}");
+    let keeper = tok.balance(&op);
+    assert_eq!(tok.balance(&pool_id), cash0 + profit - keeper);
+    for (who, name) in [(&ex_id, "executor"), (&shim_id, "shim")] {
+        assert_eq!(tok.balance(who), 0, "{name} holds no USDC");
+        assert_eq!(
+            TokenClient::new(&env, &eurc).balance(who),
+            0,
+            "{name} holds no EURC"
+        );
+    }
+    assert!(
+        TokenClient::new(&env, &eurc).balance(&aq_id) > 0,
+        "EURC was sold on Aquarius"
+    );
+    assert!(market.get_positions(&user).liabilities.get(0).unwrap_or(0) < liab0);
+    assert!(tok.balance(&pool_id) >= nectar.obligations());
+}

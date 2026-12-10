@@ -22,6 +22,8 @@
 //      script never generates, prints or copies a mainnet key. The dry run needs no key at all.
 //   5. No commitment line is created here. Per ADR 0005 the house line is proposed through the
 //      Timelock once deposits cover it; --emit-house-line prints that queue call, unsigned.
+//      --emit-venues prints every venue proposal (contracts #53): EURC collateral and route,
+//      BLNT Fixed on the executor, and the three lines of VENUE_LINES, unsigned.
 //   6. No Blend supply exposure in the beta (PB-01: juniors can exit ahead of an adapter
 //      write-down; this also removes PB-04 and PB-09). BlendSupplyAdapter is not deployed,
 //      set_adapter is never called (adapter() stays None, so supply_to_adapter returns
@@ -40,6 +42,7 @@ const ARGS = new Set(process.argv.slice(2));
 const SUBMIT = ARGS.has('--submit');
 const CONFIRMED = ARGS.has('--i-have-confirmation');
 const EMIT_LINE = ARGS.has('--emit-house-line');
+const EMIT_VENUES = ARGS.has('--emit-venues');
 const VERIFY = ARGS.has('--verify');
 const DRY = !SUBMIT;
 const PASSPHRASE = S.Networks.PUBLIC;
@@ -64,6 +67,9 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 // on chain before use (verifyExternal). Leave a value as null to make the script refuse to run.
 
 const CIRCLE_USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+// Circle EURC (developers.stellar.org asset list; the SAC id derived from it is the EURC reserve
+// of BLNT Fixed).
+const CIRCLE_EURC_ISSUER = 'GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2';
 const EXTERNAL = {
   // developers.stellar.org/docs/data/oracles/oracle-providers ("External CEXs & DEXs", base USD, 14 decimals)
   reflector_external: 'CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN',
@@ -80,6 +86,13 @@ const EXTERNAL = {
   aquarius_xlm_usdc_pool: process.env.NECTAR_AQUARIUS_POOL ?? 'CBBMQBNHB2FYVZYV7VNHOJHUMTFJLR4PUMRVQYNW6RHIKZO2NQMIBUCV',
 };
 // AquariusRouterShim is not part of audit-freeze-v2 (contracts #51). Its build is pinned here instead.
+// Post-deploy venues (contracts #48, #53). Checked by verifyVenues, proposed by --emit-venues.
+const VENUES = {
+  // BLNT V3 Fixed pool (BLNT-Protocol): open (no access controller), XLM/USDC/EURC reserves.
+  blnt_fixed_pool: process.env.NECTAR_BLNT_POOL ?? 'CACSQWCMKG45TUHCQ3LXHOB7YEEJH4W376ZHQPXH2IZ3TE4NJHFZMCY7',
+  // Aquarius EURC/USDC concentrated pool (router get_pools([EURC, USDC])).
+  aquarius_eurc_usdc_pool: process.env.NECTAR_AQUARIUS_EURC_POOL ?? 'CDTSE6RLRI7ZO25JSER6E4SQR4PHJJNONEGS5HDJ3Y6LAKECRZKYN5CA',
+};
 const SHIM = 'aquarius_router_shim';
 const SHIM_SHA256 = '58290dc1c1aa7611404c50d651af1571d2c4383494d0992a7e28519b3670c1fb';
 // Price impact allowed for selling one per-execution cap of XLM on the Aquarius pool.
@@ -115,6 +128,26 @@ const HOUSE_LINE = {
   premium_bps_per_year: 0, expiry_days: 365n,
 };
 const XLM_COLLATERAL_CAP = HOUSE_LINE.notional_cap;
+// Venue lines (contracts #53). Their notional sums to the beta's 5,000 house-line total (ADR 0006).
+// The house line proposed by --emit-house-line is the first entry.
+const VENUE_LINES = [
+  { label: 'blend-fixed-v2/XLM', market: 'blend_pool', collateral: 'xlm', notional_cap: 2_500n * U },
+  { label: 'blnt-fixed/XLM', market: 'blnt_fixed_pool', collateral: 'xlm', notional_cap: 1_500n * U },
+  { label: 'blnt-fixed/EURC', market: 'blnt_fixed_pool', collateral: 'eurc', notional_cap: 1_000n * U },
+];
+const VENUE_CAPS = { xlm: 4_000n * U, eurc: 1_000n * U };
+{
+  const total = VENUE_LINES.reduce((a, l) => a + l.notional_cap, 0n);
+  const capTotal = VENUE_CAPS.xlm + VENUE_CAPS.eurc;
+  if (total !== HOUSE_LINE.notional_cap || capTotal !== HOUSE_LINE.notional_cap) {
+    console.error(`refusing: venue lines (${total / U}) and caps (${capTotal / U}) must each total the beta's ${HOUSE_LINE.notional_cap / U}`);
+    process.exit(5);
+  }
+  for (const c of ['xlm', 'eurc']) {
+    const sum = VENUE_LINES.filter((l) => l.collateral === c).reduce((a, l) => a + l.notional_cap, 0n);
+    if (sum !== VENUE_CAPS[c]) { console.error(`refusing: ${c} lines ${sum / U} ≠ cap ${VENUE_CAPS[c] / U}`); process.exit(5); }
+  }
+}
 
 // ------------------------------------------------------------------ 1. WASM freeze check
 
@@ -263,6 +296,60 @@ async function verifyExternal(probe) {
       S.nativeToScVal(sell, { type: 'i128' }), S.xdr.ScVal.scvVec([addrV(out.xlm), addrV(out.usdc)])).catch(() => null);
     if (Array.isArray(ss) && ideal > 0n) out.soroswap_impact_bps = (((ideal - BigInt(ss[1])) * 10_000n) / ideal).toString();
   }
+  return { fail, out };
+}
+
+/**
+ * Venue facts for the post-deploy proposals: Circle EURC, a fresh Reflector EURC price, Aquarius
+ * EURC depth, and BLNT Fixed open with the needed reserves. Reported in every run. They block
+ * only --emit-venues, not the deploy.
+ */
+async function verifyVenues(probe, ext) {
+  const fail = [];
+  const out = {};
+  out.eurc = new S.Asset('EURC', CIRCLE_EURC_ISSUER).contractId(PASSPHRASE);
+  const name = await rawCall(probe, out.eurc, 'name').catch((e) => e.message);
+  if (name !== `EURC:${CIRCLE_EURC_ISSUER}`) fail.push(`EURC SAC name unexpected: ${name}`);
+
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  const lp = await rawCall(probe, EXTERNAL.reflector_external, 'lastprice',
+    S.xdr.ScVal.scvVec([S.xdr.ScVal.scvSymbol('Other'), S.xdr.ScVal.scvSymbol('EURC')])).catch((e) => e.message);
+  const eurPrice = lp && typeof lp === 'object' ? BigInt(lp.price) : 0n; // 14 decimals, USD
+  out.reflector_eurc = eurPrice.toString();
+  out.reflector_eurc_age = lp && typeof lp === 'object' ? String(now - BigInt(lp.timestamp)) : null;
+  if (eurPrice === 0n || now - BigInt(lp.timestamp) > ROUTE.max_staleness_secs) fail.push(`Reflector Other("EURC") missing or stale (${JSON.stringify(out.reflector_eurc_age)} s)`);
+
+  // Aquarius EURC/USDC: 1 EURC quote within 200 bps of the oracle (the executor's floor), and one
+  // per-execution cap of EURC moves the price by at most MAX_ROUTE_IMPACT_BPS.
+  const aq = VENUES.aquarius_eurc_usdc_pool;
+  const toks = await rawCall(probe, aq, 'get_tokens').catch((e) => e.message);
+  if (!Array.isArray(toks) || !toks.includes(out.eurc) || !toks.includes(ext.usdc)) fail.push(`Aquarius EURC pool ${aq}: tokens lack EURC/USDC`);
+  else if (eurPrice > 0n) {
+    const iE = toks.indexOf(out.eurc), iU = toks.indexOf(ext.usdc);
+    const q = (n) => rawCall(probe, aq, 'estimate_swap', S.nativeToScVal(iE, { type: 'u32' }), S.nativeToScVal(iU, { type: 'u32' }), S.nativeToScVal(n, { type: 'u128' })).then(BigInt).catch(() => 0n);
+    const one = await q(1n * U);
+    const oracleOne = eurPrice / 10_000_000n; // 14 → 7 decimals
+    const off = oracleOne > 0n ? ((oracleOne - one) * 10_000n) / oracleOne : 10_000n;
+    const sell = one > 0n ? (HOUSE_LINE.per_exec_cap * U) / one : 0n;
+    const big = sell > 0n ? await q(sell) : 0n;
+    const ideal = (one * sell) / U;
+    const impact = ideal > 0n ? ((ideal - big) * 10_000n) / ideal : 10_000n;
+    Object.assign(out, { aquarius_eurc_quote_1: one.toString(), aquarius_eurc_vs_oracle_bps: off.toString(), aquarius_eurc_impact_bps: impact.toString() });
+    if (off > BigInt(ROUTE.max_slippage_bps)) fail.push(`Aquarius EURC quote is ${off} bps under the oracle (floor allows ${ROUTE.max_slippage_bps})`);
+    if (impact > MAX_ROUTE_IMPACT_BPS) fail.push(`Aquarius EURC: one per-exec cap costs ${impact} bps > ${MAX_ROUTE_IMPACT_BPS}`);
+  }
+
+  // BLNT Fixed: open pool (AccessCtrl void), XLM/USDC/EURC reserves, not frozen or in setup.
+  const bp = VENUES.blnt_fixed_pool;
+  const res = await rawCall(probe, bp, 'get_reserve_list').catch((e) => e.message);
+  for (const [k, a] of [['XLM', ext.xlm], ['USDC', ext.usdc], ['EURC', out.eurc]]) if (!Array.isArray(res) || !res.includes(a)) fail.push(`BLNT Fixed: no ${k} reserve`);
+  const bcfg = await rawCall(probe, bp, 'get_config').catch((e) => e.message);
+  out.blnt_status = bcfg?.status;
+  if (!(Number(bcfg?.status) <= 3)) fail.push(`BLNT Fixed status ${bcfg?.status} (frozen or setup)`);
+  const inst = await server.getLedgerEntries(new S.Contract(bp).getFootprint()).catch(() => null);
+  const raw = inst?.entries?.[0] ? JSON.stringify(inst.entries[0].val, (k, v) => (typeof v === 'bigint' ? v.toString() : v)) : '';
+  out.blnt_open = /"AccessCtrl"\},"val":"void"/.test(raw);
+  if (!out.blnt_open) fail.push('BLNT Fixed: access controller set or unreadable (the executor would need permissions)');
   return { fail, out };
 }
 
@@ -415,7 +502,8 @@ async function emitHouseLine(state) {
   const now = BigInt(Math.floor(Date.now() / 1000));
   const params = {
     market: EXTERNAL.blend_pool, collateral: state.assets.xlm, executor: state.nectar.blend_liquidation_executor, mode: 0,
-    notional_cap: HOUSE_LINE.notional_cap, per_exec_cap: HOUSE_LINE.per_exec_cap, haircut_bps: HOUSE_LINE.haircut_bps,
+    // VENUE_LINES[0]: the Blend line's share of the 5,000 total. --emit-venues proposes the rest.
+    notional_cap: VENUE_LINES[0].notional_cap, per_exec_cap: HOUSE_LINE.per_exec_cap, haircut_bps: HOUSE_LINE.haircut_bps,
     discount_floor_bps: HOUSE_LINE.discount_floor_bps, premium_bps_per_year: HOUSE_LINE.premium_bps_per_year, payer: undefined,
     // Must outlive the 48h delay plus the 14-day execution window; regenerate at queue time.
     expiry: now + HOUSE_LINE.expiry_days * DAY,
@@ -430,6 +518,62 @@ async function emitHouseLine(state) {
   return { params, xdr: ready.toXDR(), min_resource_fee: s.minResourceFee };
 }
 
+/**
+ * Every venue proposal as an unsigned Timelock `queue` transaction (admin multisig source), in the
+ * order they must be executed. With a deployed state each is simulated and assembled; without one
+ * (before the beta exists) the calls are only encoded against the specs, against dry-run ids.
+ */
+async function emitVenues(state, deployed, ext, ven) {
+  const P = state.nectar.pool, X = state.nectar.blend_liquidation_executor, H = state.nectar.aquarius_router_shim;
+  const xlm = ext.xlm, usdc = ext.usdc, eurc = ven.eurc;
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  const coll = { xlm, eurc };
+  const props = [
+    ['pool.set_collateral(EURC)', P, 'nectar_pool', 'set_collateral', { collateral: eurc, cfg: { external_asset: OTHER('EURC'), dex_feed: { tag: 'Disabled', values: undefined }, ...BREAKER } }],
+    ['pool.set_collateral_cap(EURC)', P, 'nectar_pool', 'set_collateral_cap', { collateral: eurc, cap: VENUE_CAPS.eurc }],
+    ['shim.set_venue(EURC→USDC)', H, SHIM, 'set_venue', { token_in: eurc, token_out: usdc, pool: VENUES.aquarius_eurc_usdc_pool }],
+    ['executor.set_route(EURC)', X, 'blend_liquidation_executor', 'set_route', { collateral: eurc, route: { router: H, oracle_asset: OTHER('EURC'), ...ROUTE } }],
+    ['executor.set_blend_pools([Blend Fixed V2, BLNT Fixed])', X, 'blend_liquidation_executor', 'set_blend_pools', { pools: [EXTERNAL.blend_pool, VENUES.blnt_fixed_pool] }],
+    ...VENUE_LINES.map((l) => [`pool.create_line(${l.label}, ${l.notional_cap / U})`, P, 'nectar_pool', 'create_line', { params: {
+      market: l.market === 'blend_pool' ? EXTERNAL.blend_pool : VENUES[l.market], collateral: coll[l.collateral], executor: X, mode: 0,
+      notional_cap: l.notional_cap, per_exec_cap: HOUSE_LINE.per_exec_cap, haircut_bps: HOUSE_LINE.haircut_bps,
+      discount_floor_bps: HOUSE_LINE.discount_floor_bps, premium_bps_per_year: HOUSE_LINE.premium_bps_per_year, payer: undefined,
+      // Must outlive the 48h delay plus the 14-day execution window; regenerate at queue time.
+      expiry: now + HOUSE_LINE.expiry_days * DAY,
+    } }]),
+    // Last: the XLM cap comes down to its share once both XLM lines exist.
+    ['pool.set_collateral_cap(XLM)', P, 'nectar_pool', 'set_collateral_cap', { collateral: xlm, cap: VENUE_CAPS.xlm }],
+  ];
+  const admin = state.accounts?.admin_multisig;
+  const acct = deployed ? await server.getAccount(admin) : null;
+  // The Blend line may already exist (proposed with --emit-house-line). Never propose it twice.
+  if (deployed) {
+    const l1 = await sim(admin, new S.Contract(P).call('line', S.nativeToScVal(1n, { type: 'u64' })));
+    if (!S.rpc.Api.isSimulationError(l1.s)) {
+      const v = S.scValToNative(l1.s.result.retval);
+      if (v?.params?.market === EXTERNAL.blend_pool && v?.params?.collateral === xlm) {
+        log('line 1 (Blend Fixed V2 / XLM) already exists: skipping that proposal');
+        props.splice(props.findIndex((r) => r[0].startsWith('pool.create_line(blend-fixed-v2')), 1);
+      }
+    }
+  }
+  const out = [];
+  for (const [label, target, name, func, args] of props) {
+    const inner = spec(name).funcArgsToScVals(func, args);
+    const op = new S.Contract(state.nectar.timelock).call('queue', ...spec('timelock').funcArgsToScVals('queue', { target, func, args: inner }));
+    const row = { label, target, func };
+    if (deployed) {
+      const tx = new S.TransactionBuilder(acct, { fee: '1000', networkPassphrase: PASSPHRASE }).addOperation(op).setTimeout(0).build();
+      const s = await server.simulateTransaction(tx);
+      if (S.rpc.Api.isSimulationError(s)) throw new Error(`${label}: queue simulation failed: ${s.error.split('\n')[0]}`);
+      row.xdr = S.rpc.assembleTransaction(tx, s).build().toXDR();
+      row.min_resource_fee = s.minResourceFee;
+    } else row.encoded_args = inner.length;
+    out.push(row);
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ main
 
 const hashes = verifyFreeze();
@@ -440,6 +584,25 @@ if (VERIFY) {
   const state = JSON.parse(fs.readFileSync(path.join(ROOT, 'deployments', 'mainnet-beta.json'), 'utf8'));
   const r = await verifyDeployed(state, state.accounts.deployer);
   process.exit(Object.values(r).every(Boolean) ? 0 : 6);
+}
+
+if (EMIT_VENUES) {
+  const live = path.join(ROOT, 'deployments', 'mainnet-beta.json');
+  const deployed = fs.existsSync(live);
+  const state = JSON.parse(fs.readFileSync(deployed ? live : path.join(ROOT, 'deployments', 'mainnet-beta.dryrun.json'), 'utf8'));
+  if (!deployed) state.nectar = state.contracts; // dry-run ids (illustrative)
+  const probe = deployed ? state.accounts.deployer : CIRCLE_USDC_ISSUER;
+  const { fail, out } = await verifyExternal(probe);
+  const v = await verifyVenues(probe, out);
+  for (const f of [...fail, ...v.fail]) log(`  ✗ ${f}`);
+  log(`venue checks: ${JSON.stringify(v.out)}`);
+  if (fail.length || v.fail.length) { console.error('refusing: venue checks failed'); process.exit(4); }
+  const rows = await emitVenues(state, deployed, out, v.out);
+  console.log(JSON.stringify({ deployed, proposals: rows }, null, 2));
+  console.log(deployed
+    ? '\nSign each with 3 of the 5 admin signers and submit in order (sequence numbers are consecutive). After the 48h eta, execute the Timelock ids in the same order. Then add BLNT Fixed to the keeper\'s BLEND_POOLS.'
+    : '\nNot deployed yet: calls were encoded against dry-run ids only. Re-run after deployment for signable transactions.');
+  process.exit(0);
 }
 
 if (EMIT_LINE) {

@@ -121,7 +121,31 @@ node deploy-beta.mjs --emit-house-line
 
 This prints an unsigned transaction (`Timelock.queue(pool, "create_line", LineParams)`) with the admin multisig as source. Three of the five admin signers sign it (Stellar Lab) and submit. After the 48h eta anyone calls `timelock.execute(id)`. The queued operation is public the whole time. Regenerate the XDR if more than a few minutes pass before signing (the sequence number and line expiry are set at emit time).
 
-**Step 8: start the keeper** against the new line id.
+The house line is the Blend Fixed V2 / XLM share (2,500) of the 5,000 total.
+
+**Step 7b: propose the other venues** (contracts #53). Total notional stays 5,000:
+
+```bash
+node deploy-beta.mjs --emit-venues
+```
+
+It first re-checks on mainnet that Circle EURC exists, Reflector `Other("EURC")` is fresh, the Aquarius EURC/USDC pool quotes within the 200 bps route floor and a 1,000 sale costs ≤ 50 bps, and BLNT Fixed is open (no access controller) with XLM/USDC/EURC reserves. It refuses if any check fails. It then prints one unsigned `queue` transaction per call, to be executed in this order:
+
+| # | Call | Effect |
+|---|---|---|
+| 1 | `pool.set_collateral(EURC)` | external feed `Other("EURC")`, `dex_feed: Disabled` (the Reflector DEX feed has no EURC) |
+| 2 | `pool.set_collateral_cap(EURC, 1,000)` | |
+| 3 | `shim.set_venue(EURC→USDC, Aquarius CDTSE6RL…)` | |
+| 4 | `executor.set_route(EURC)` | router = shim, 200 bps, 600 s |
+| 5 | `executor.set_blend_pools([Blend Fixed V2, BLNT Fixed])` | |
+| 6 | `pool.create_line(Blend Fixed V2 / XLM, 2,500)` | skipped when line 1 already is this line |
+| 7 | `pool.create_line(BLNT Fixed / XLM, 1,500)` | |
+| 8 | `pool.create_line(BLNT Fixed / EURC, 1,000)` | |
+| 9 | `pool.set_collateral_cap(XLM, 4,000)` | XLM and EURC caps sum to 5,000 |
+
+Every line has 1,000 per execution. The harness test `venue_proposals_then_eurc_liquidation_on_blnt_v3` applies this exact sequence and liquidates an EURC borrower on the BLNT V3 pool WASM through line 3. Then append `CACSQWCMKG45TUHCQ3LXHOB7YEEJH4W376ZHQPXH2IZ3TE4NJHFZMCY7:active` to the keeper's `BLEND_POOLS`.
+
+**Step 8: start the keeper** against the new line ids.
 
 ## 3. Verification checklist
 
