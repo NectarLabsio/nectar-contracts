@@ -2033,3 +2033,6 @@ fn last_junior_can_exit_past_orphaned_senior_dust() {
 
 #[path = "test_prebeta.rs"]
 mod prebeta;
+
+#[path = "test_audit_gov.rs"]
+mod audit_gov;

@@ -260,4 +260,4 @@ Admin: `set_route`, `remove_route`, `set_blend_pools`, `set_admin`, `upgrade`.
 | Breaker `max_deviation_bps` / `max_staleness_secs` | 500 / 600 |
 | Executor `max_slippage_bps` | set per route at deploy |
 | `min_bond` / `unbonding_secs` | 1,000 USDC / 7 days |
-| Timelock delays | 48h standard, 7 days upgrade |
+| Timelock delays | 48h standard; 7 days for `upgrade`, `set_admin`, `set_delays`, `set_adapter`, `set_config`, `write_down_adapter` |

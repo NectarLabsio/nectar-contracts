@@ -19,14 +19,14 @@ How to deploy, verify, operate and, if needed, stop the Nectar v2 private beta o
 | `min_coverage_bps` / `min_junior_ratio_bps` | 1,000 / 1,000 | same |
 | `fee_base` / `fee_premium` / `fee_discount` / `keeper` bps | 0 / 1,500 / 1,000 / 1,000 | same |
 | `junior_weight` / `capacity_bps` / `premium_grace_secs` | 3 / 10,000 / 86,400 | same |
-| `adapter_buffer_bps` | **10,000** (no lending; second layer) | 2,000 (ADR 0004) |
+| `adapter_buffer_bps` | **10,000** (no lending; changing it needs `set_config`, a 7-day call) | 2,000 (ADR 0004) |
 | Yield adapter | **none**: BlendSupplyAdapter not deployed, `adapter()` = None, `supply_to_adapter` → `NotConfigured` (#15) | BlendSupplyAdapter, cap 50% of pool assets, max util 9,500 |
 | XLM collateral cap | 5,000 USDC (= house line notional) | — |
 | Breaker `max_deviation_bps` / `max_staleness_secs` | 500 / 600 | same |
 | Executor route (XLM) `max_slippage_bps` / `max_staleness_secs` | 200 / 600 | set at deploy |
 | House line `notional_cap` / `per_exec_cap` / premium | 5,000 / 1,000 / 0, **queued through the Timelock after deposits** | 25,000 / 5,000 / 0 |
 | Registry `min_bond` / `unbonding_secs` | 1,000 USDC / 7 days | same |
-| Timelock delays | 48h standard, 7 days upgrade and `set_admin` | same |
+| Timelock delays | 48h standard; 7 days for `upgrade`, `set_admin`, `set_delays`, `set_adapter`, `set_config`, `write_down_adapter` | same |
 
 Maximum value at risk on day one: 25,000 USDC of deposits, none of it lent to Blend, and at most 1,000 USDC lent per liquidation (returned in the same transaction or the transaction reverts).
 
@@ -175,7 +175,7 @@ Who can do what, fastest first:
 | `pool.set_paused(true)` | Guardian (2 of 3) | Blocks deposits and `execute`. **Withdrawals keep working.** | Immediate |
 | `pool.trip_stale(XLM)` / `trip_deviation(XLM)` | Anyone, when the condition holds | Blocks `execute` for XLM | Immediate |
 | `registry.deactivate(operator)` | Guardian | Stops a misbehaving keeper | Immediate |
-| `pool.close_line(admin, id)` / `update_line` / `set_config` / `upgrade` | Admin = Timelock | Any parameter or code change | 48h (7 days for upgrade / `set_admin`) |
+| `pool.close_line(admin, id)` / `update_line` / `set_config` / `upgrade` | Admin = Timelock | Any parameter or code change | 48h (7 days for `upgrade`, `set_admin`, `set_config`, `set_adapter`, `set_delays`, `write_down_adapter`) |
 
 **Incident steps:**
 
@@ -210,7 +210,10 @@ Deploy-time rollback: if the script stops before `set_admin(Timelock)`, the depl
 - No yield from Blend lending during the beta (no adapter). Income is liquidation profit only. Withdrawals are paid from the pool's own cash, which always covers the tranches, so `Illiquid` (#11) can't occur from lending.
 - Shares are non-transferable.
 - Each tranche keeps a few thousand stroops of virtual-offset rounding that no holder can redeem (pool-favourable rounding, by design; measured on testnet).
-- Parameter changes take 48h; there is no fast path except pause, breaker and recall.
+- Parameter changes take 48h (7 days for `set_config` and the other fund-moving calls); there is no fast path except pause, breaker and recall.
+- Juniors cannot withdraw while seniors need their cover (`min_junior_ratio_bps` of senior assets). In the beta the junior tranche is the team's own seed.
+- `add_profit` (Launch Boost) is permissionless and is not bounded by `senior_cap`; a large boost can freeze junior exits (pre-deploy audit, accepted for the beta because the junior is the team seed).
+- Guardian `deactivate` does not stop a determined operator (registration is permissionless); the emergency stop is `pool.set_paused`.
 - Oracle dependency: if either Reflector feed stops updating for more than 600 s, executions stop (the breaker can be tripped by anyone). Deposits and withdrawals don't depend on the oracle.
 
 ## 7. Monitoring

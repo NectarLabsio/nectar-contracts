@@ -5,8 +5,15 @@
 //! is this Timelock. Anyone can execute a call once its delay has passed, within a grace
 //! window. The admin can cancel any queued call.
 //!
-//! The delay depends only on the function name: `upgrade` and `set_admin` wait `upgrade_delay`
-//! (floor 7 days), everything else waits `standard_delay` (floor 48 hours). The floors are immutable.
+//! The delay depends only on the function name. Calls that can move or freeze depositor funds,
+//! or weaken the Timelock itself, wait `upgrade_delay` (floor 7 days): `upgrade`, `set_admin`,
+//! `set_delays`, `set_adapter`, `set_config` and `write_down_adapter` (see `SLOW`). Everything
+//! else waits `standard_delay` (floor 48 hours). The floors are immutable.
+//!
+//! Why `set_config` and `set_adapter` are slow: queued together, `set_config(adapter_buffer_bps
+//! = 0)` and `set_adapter(evil)` would let anyone push all pool cash into a malicious adapter,
+//! and `set_config` alone can freeze exits through the coverage ratios or the cooldown.
+//! `set_delays` is slow so a raised upgrade delay can't be cut back in less than itself.
 //!
 //! Self-administration (`set_delays`, `set_admin`, `upgrade` on the Timelock) is queued with
 //! the Timelock as target and applied internally by `execute`: Soroban forbids a contract from
@@ -31,6 +38,15 @@ pub const MIN_UPGRADE_DELAY: u64 = 7 * DAY;
 pub const MAX_DELAY: u64 = 30 * DAY;
 /// A ready call can be executed for this long after its ETA, then it expires.
 pub const GRACE_PERIOD: u64 = 14 * DAY;
+/// Function names that wait `upgrade_delay` on any target (pre-deploy audit, finding 1).
+pub const SLOW: [&str; 6] = [
+    "upgrade",
+    "set_admin",
+    "set_delays",
+    "set_adapter",
+    "set_config",
+    "write_down_adapter",
+];
 pub const MAX_ARGS: u32 = 16;
 
 const INSTANCE_BUMP: u32 = 518_400;
@@ -166,11 +182,10 @@ impl Timelock {
         Ok(())
     }
 
-    /// Delay for a function name: `upgrade` → upgrade delay, anything else → standard delay.
+    /// Delay for a function name: names in `SLOW` → upgrade delay, anything else → standard.
     pub fn delay_for(env: Env, func: Symbol) -> u64 {
         let c = cfg(&env);
-        // Handing over admin is as powerful as an upgrade, so it waits the same delay.
-        if func == symbol_short!("upgrade") || func == Symbol::new(&env, "set_admin") {
+        if SLOW.iter().any(|n| func == Symbol::new(&env, n)) {
             c.upgrade_delay
         } else {
             c.standard_delay

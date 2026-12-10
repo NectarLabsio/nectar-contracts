@@ -51,6 +51,9 @@ pub enum Error {
     NoRoute = 4,
     OracleUnavailable = 5,
     MathOverflow = 6,
+    /// The submit left the executor with a Blend position (debt or collateral). Every run must
+    /// end flat: otherwise value is stranded in an unmanaged position (pre-deploy audit).
+    PositionLeft = 7,
 }
 
 #[contracttype]
@@ -247,7 +250,7 @@ impl BlendLiquidationExecutor {
 
         // 1. Fill + repay + withdraw in one submit. Blend pulls the repayment via transfer_from.
         usdc.approve(&me, &p.blend_pool, &p.repay, &env.ledger().sequence());
-        BlendPoolClient::new(&env, &p.blend_pool).submit_with_allowance(
+        let pos = BlendPoolClient::new(&env, &p.blend_pool).submit_with_allowance(
             &me,
             &me,
             &me,
@@ -270,6 +273,18 @@ impl BlendLiquidationExecutor {
                 },
             ],
         );
+        // A multi-asset lot or a partial repay would leave a position here. Refuse it.
+        for v in pos
+            .liabilities
+            .values()
+            .iter()
+            .chain(pos.collateral.values().iter())
+            .chain(pos.supply.values().iter())
+        {
+            if v != 0 {
+                return Err(Error::PositionLeft);
+            }
+        }
         let qty = coll.balance(&me) - coll_before;
 
         // 2. Sell the collateral with an oracle floor.

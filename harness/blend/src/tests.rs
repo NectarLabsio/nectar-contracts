@@ -513,3 +513,6 @@ fn house_line_e2e(aquarius: bool, on_ice: bool) {
 mod budget;
 #[path = "venues.rs"]
 mod venues;
+
+#[path = "audit_regressions.rs"]
+mod audit_regressions;

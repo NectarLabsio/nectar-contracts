@@ -18,7 +18,7 @@ Behaviour is specified in [SPEC.md](./SPEC.md), and invariant IDs (INV-*) refer 
 | Depositor | Untrusted | Deposit and withdraw their own position |
 | Operator (keeper) | Untrusted, bonded | Call `execute` on active lines with chosen `params` |
 | Anyone | Untrusted | Trip the breaker, `supply_to_adapter`, `harvest`, `accrue_premium`, close expired lines, `Timelock.execute` once ready |
-| Admin | Trusted but delayed | 3-of-5 multisig, acts only through the Timelock (48h; 7 days for upgrades and admin handover) |
+| Admin | Trusted but delayed | 3-of-5 multisig, acts only through the Timelock (48h; 7 days for upgrades, admin handover and fund-moving config: `set_admin`, `set_delays`, `set_adapter`, `set_config`, `write_down_adapter`) |
 | Guardian | Trusted, limited | 2-of-3 multisig: pause and unpause, clear the breaker, recall adapter funds, deactivate operators. Can't move funds anywhere except back into the pool |
 | Premium payer | Untrusted | Fund a line's premium |
 | Executor, adapter | Untrusted modules | Code the pool calls. The pool checks results only by its own balance |
@@ -154,7 +154,7 @@ Likelihood scale: **Low** (needs a key compromise or a bug in an audited depende
 - **Preconditions:** keys compromised.
 - **Steps:** queue a harmful change (new adapter, bad line, malicious upgrade, fee increase).
 - **Failure path:**
-  - Changes wait 48h, and upgrades 7 days, publicly.
+  - Changes wait 48h publicly. Upgrades and every call that can move or freeze funds (`set_admin`, `set_delays`, `set_adapter`, `set_config`, `write_down_adapter`) wait 7 days. Before the pre-deploy audit, `set_config(buffer 0)` + `set_adapter(evil)` could drain the pool after 48h; fixed in audit-freeze-v2.1.
   - Fees are capped by immutable ceilings.
   - Depositors can withdraw during the delay; the guardian can pause meanwhile.
   - Any remaining admin can cancel.
@@ -317,6 +317,6 @@ Likelihood scale: **Low** (needs a key compromise or a bug in an audited depende
 | 6 | Per-address daily limit is evadable with many wallets | Informational | Tranche cap is the real bound (TS-16) |
 | 7 | USDC sent directly to the pool is not booked; it stays as surplus cash | Informational | By design (it can't move the share price) |
 | 8 | Reflector timestamps in the future count as fresh | Informational | Reflector rounds to its resolution; deviation check still applies |
-| 9 | Admin can set an adapter or executor; a malicious module is bounded but not impossible | Design limitation | 48h Timelock; balance checks; adapter cap; `per_exec_cap` |
+| 9 | Admin can set an adapter or executor; a malicious module is bounded but not impossible | Design limitation | `set_adapter` and `set_config` wait 7 days (v2.1; before, 48h allowed a full drain); executors: 48h `create_line`, atomic balance check, `per_exec_cap`. The adapter cap is enforced by the adapter itself, so it does not bound a malicious adapter |
 | 11 | No setter for pool parameters or roles after deploy: SPEC promised Timelock-delayed changes, but only `upgrade` could change them | Medium | Fixed in #32: `set_config` (ceilings re-checked, `usdc`/roles fixed), `set_guardian` (48h), `set_admin` (7-day delay) |
 | 10 | Executor `min_out` divided before multiplying and used an unchecked `10^x` (Scout) | Low | Fixed in #13: multiply first, single division, checked exponents |

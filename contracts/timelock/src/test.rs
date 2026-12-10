@@ -181,7 +181,13 @@ fn delays_change_only_through_the_timelock_and_respect_floors() {
         ],
     );
     t.env.set_auths(&[]);
+    // set_delays waits the upgrade delay (pre-deploy audit): not executable after 48h.
     t.wait(MIN_STANDARD_DELAY);
+    assert!(
+        t.tl.try_execute(&ok).is_err(),
+        "set_delays is not a 48h call"
+    );
+    t.wait(MIN_UPGRADE_DELAY - MIN_STANDARD_DELAY);
     assert_eq!(
         t.tl.try_execute(&low).err(),
         Some(Ok(Error::InvalidConfig)),
@@ -363,5 +369,70 @@ fn pb09_set_adapter_waits_the_upgrade_delay() {
         t.tl.operation(&id).eta >= t.env.ledger().timestamp() + t.tl.config().upgrade_delay,
         "set_adapter waits only {}s",
         t.tl.operation(&id).eta - t.env.ledger().timestamp()
+    );
+}
+
+/// Pre-deploy audit, finding 1: calls that can move or freeze funds wait the upgrade delay.
+#[test]
+fn fund_moving_config_calls_wait_the_upgrade_delay() {
+    let t = setup();
+    for n in [
+        "upgrade",
+        "set_admin",
+        "set_delays",
+        "set_adapter",
+        "set_config",
+        "write_down_adapter",
+    ] {
+        assert_eq!(
+            t.tl.delay_for(&Symbol::new(&t.env, n)),
+            MIN_UPGRADE_DELAY,
+            "{n}"
+        );
+    }
+    for n in [
+        "create_line",
+        "set_route",
+        "set_collateral_cap",
+        "set_oracles",
+        "set_venue",
+    ] {
+        assert_eq!(
+            t.tl.delay_for(&Symbol::new(&t.env, n)),
+            MIN_STANDARD_DELAY,
+            "{n}"
+        );
+    }
+}
+
+/// Pre-deploy audit, finding 5: a raised upgrade delay can't be cut back faster than itself.
+#[test]
+fn raised_upgrade_delay_cannot_be_shortcut() {
+    let t = setup();
+    t.env.mock_all_auths();
+    let set = Symbol::new(&t.env, "set_delays");
+    let raise = t.tl.queue(
+        &t.tl.address,
+        &set,
+        &vec![
+            &t.env,
+            MIN_STANDARD_DELAY.into_val(&t.env),
+            (14 * DAY).into_val(&t.env),
+        ],
+    );
+    t.wait(MIN_UPGRADE_DELAY);
+    t.tl.execute(&raise);
+    let cut = t.tl.queue(
+        &t.tl.address,
+        &set,
+        &vec![
+            &t.env,
+            MIN_STANDARD_DELAY.into_val(&t.env),
+            MIN_UPGRADE_DELAY.into_val(&t.env),
+        ],
+    );
+    assert_eq!(
+        t.tl.operation(&cut).eta,
+        t.env.ledger().timestamp() + 14 * DAY
     );
 }
