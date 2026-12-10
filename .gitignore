@@ -7,3 +7,9 @@ target/
 *.log
 test_snapshots/
 node_modules/
+.env.*
+!.env.example
+*-keys.json
+*.secret.json
+mainnet-deployer.json
+mainnet-multisig-masters.json
